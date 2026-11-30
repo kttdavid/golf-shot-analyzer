@@ -1,43 +1,39 @@
-# Golf Shot Data Interpreter: notes for Claude Code
+# Golf Shot Analyzer: contributor rules
 
-Owner: a PGA of America golf professional. The app must reflect sound golf instruction, accurate ball-flight physics and evidence-based diagnosis.
+The owner is a PGA of America golf professional. Preserve sound ball-flight physics and evidence-based diagnosis.
 
-## Philosophy (do not break)
-Intention → Performance → Possible Root Causes → Development.
-- Say WHAT to improve, never HOW. No drills, grip, wrist, position or mechanical advice anywhere (page text and AI prompts).
-- Max 2 development priorities; zero is valid. If performance meets the goal, say maintain.
-- Never invent the player's intention. Missing data is "not shown", never a made-up value.
-- Confidence: Measured / Supported / Unconfirmed. Do not confuse declared skill level with confidence.
-- Do not show a cause for a ball-flight problem when club data is missing; do not give a pattern/consistency verdict when ball data is missing (see `availRules()` in index.html).
+## Product rules
+
+- Use the sequence: intention → performance → possible causes → development.
+- Say what to improve, never prescribe a drill or swing mechanic.
+- Return at most two priorities. Zero is valid.
+- Never invent intention or missing readings.
+- Separate average position from shot-to-shot consistency.
+- Use player-facing language; keep internal causal-model terms out of the report.
+- Treat attack angle as supporting evidence when it describes the same delivery issue as low point.
+- Apply club-specific ranges. “Move low point farther after the ball” is an iron-only conclusion and only applies when the measured position calls for it.
+- The user's selected club is authoritative for every shot, benchmark and report label. Never replace it with the CSV filename or `club` column.
+- If carry is unstable while club speed is stable, check ball speed and height/launch evidence before ranking delivery factors.
+- Peak height consistency uses the total range (max − min) of at least five valid readings. Inclusive range limits are 6 yards for Beginner through 10–19 handicap, 4 yards for 0–9, and 3 yards for Tour. Other metrics use inclusive mean ± tolerance. Practice eligibility uses separate recurrence rules.
+- When the user selects a flight-height intention, judge whether that intention was achieved before judging height consistency. If both fail, combine them in one player-facing headline. Dynamic loft may receive a goal-linked average warning, but never invent a universal dynamic-loft target.
+- Keep `pattern`, `consistency`, `both`, and `none` as internal verdicts. Player-facing result cards must name the visible outcome instead, such as “Mostly finishes right”, “Misses on both sides”, or “Height is not steady”.
+- Specific-shot mode compares results with the selected shape and height. Normal-shot mode describes the player's natural profile without treating draw or fade as inherently wrong. Coach-assessment mode identifies functional problems—target misses, two-sided dispersion, carry or height instability—without requiring a declared shot shape.
+- Lead the report with ball-flight outcomes. Show at most two measured factors underneath as explanations, and keep incomplete measurement coverage inside “How sure are we?”.
+- Preserve an explicitly measured CSV field. Derive face-to-path or spin loft only when it is missing.
 
 ## Architecture
-- `public/index.html` is one file (~1 MB): UI, rules, prompts, and an injected bilingual script (EN / 繁體中文). Keep it self-contained.
-- AI calls go through `claude.use('sample')` → `sample.json(prompt,{images,modelTier})`. In Claude that is the real runtime; elsewhere `public/claude-shim.js` provides the same interface and posts to `api/analyze.js`.
-- Analysis code (JS, no AI): `analyze()`, `bridge()`, `drawDisp2()`, `flightCards2()`, `drawBridge()`, `drawCons5()`, `hSteady()`, `availInfo()`. The AI only writes the plain-language report (`PROMPT`, `RULES2`, `availRules()`).
-- Active draw path is `drawFlight()` → `drawAvail()`, `drawDisp2()`, `flightCards2()`, `drawBridge()`, `drawCons5()`. Older `drawCons`, `drawCons2`, `drawCons3`, `drawFlightOld` are dead code; edit the active ones.
 
-## Rules agreed with the owner
-- Rating = measured / limit: ≤0.6 Excellent, ≤1 Good, ≤1.5 Fair, else Needs work. Uses the biggest deviation from the player's own average (±), not SD.
-- Tier order [Beginner, 20+, 10–19, 0–9, Tour] in `TIER`. Apex steadiness limit is absolute in yards: 20+ ±9, 10–19 ±5, 0–9 ±4, Tour ±2 (second number = "varies a little" limit).
-- Carry distance: at least 7 of 10 shots within ±5% of the player's average carry.
-- Landing card is split into Direction and Distance. With carry but no side distance, only the Distance block is shown.
-- When the player picks a club type and the screenshot shows another type, the player's pick wins (GC Quad defaults to a driver icon). "Mixed clubs" reads the club from the screenshot.
-- The "What we read" card appears only when data is missing, too few shots, or ball/club data come from different shots.
+- `public/index.html`: structure only.
+- `public/styles.css`: styles only.
+- `public/i18n.js`: glossary and Traditional Chinese translation layer.
+- `public/app.js`: deterministic CSV analysis and rendering.
+- `scripts/test-diagnosis.mjs`: decision-table and regression tests.
+- `scripts/build-site.mjs`: static Sites artifact.
 
-## Chinese (繁體中文) rules
-- Natural Taiwanese coach Chinese, not word-for-word translation. Short factual sentences. No metaphors or hype.
-- Banned wording: 高度控制, 距離控制, 方向控制, 控球, 掌握, 拿捏, 抓到, 穩下來, 穩住, 練穩, 只差, 僅差, 相差, 差不多.
-- Steadiness is always "穩定度 ±X". Improvement goals = lowering the variation, with numbers.
-- Agreed terms: 桿面角度, 桿頭路徑, 桿面與路徑夾角 (face to path), 入射角, 動態仰角, 桿頭速度, 倒旋角, 擊球點位置, 揮桿方向, 最低點位置, 揮桿平面, 揮桿半徑, 揮桿幾何數據 (swing geometry), 發射方向, 發射角, 轉速, 旋轉軸, 飛行距離, 最高點, 落地角, 球路弧度, 落點分散, 擊球效率, 球速, 左右偏差, 彈道高度, 固定問題, 穩定度問題, 拐彎 (curve verb: 拐彎一點 / 拐彎很多).
-- Shape names (Draw, Fade, Slice, Hook, Push, Pull) stay in English.
+The app has no AI backend. Do not reintroduce model-dependent ranking without an explicit product decision.
 
-## Editing the translation
-Sources are in `dev-tools/i18n/`: `i18n_a.js` (base dictionary), `i18n_b.js` (overrides, rules, engine, AI style note `ZHNOTE`), `glz.js` (glossary). After editing, run `python3 dev-tools/i18n/inject.py` to rewrite the injected script in `public/index.html`. Dynamic sentences (with numbers) need a regex rule in `RULES` in `i18n_b.js`; static sentences need an exact entry. When English text in `index.html` changes, the exact-string key in the dictionary must change too, or the Chinese version silently shows English. `ZHNOTE` is inside a single-quoted JS string: never use a plain apostrophe in it.
+Use the [Phase 3 design contract](REPORT-RULES.md#phase-3-design-contract) when changing problem classification or priority selection. It defines the two finding types, the strict Pattern recurrence gate, and the rules for grouping overlapping priorities.
 
-## Tests
-`dev-tools/tests/` (Playwright; Chromium must be installed): `audit.js` (14 scenarios), `audit3.js` (incomplete-data scenarios), `audit3z.js` (same, Chinese leftover-English check), `tz.js "English sentence"` (shows the Chinese translation). Run from that folder, for example `node audit.js`. They print `ERRORS: none` when the page has no script errors.
+## Verification
 
-## Pending
-- Reference table for launch angle, spin rate and landing angle (mid-trajectory reference) is not in the knowledge base yet.
-- Real non-Trackman screenshots, left-handed players and HEIC have not been tested.
-- Privacy note for the public site.
+Run `npm run check` before deployment. Add a regression test for every corrected diagnosis, especially club-category boundaries, position-versus-consistency wording and priority order.
