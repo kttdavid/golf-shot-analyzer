@@ -143,7 +143,7 @@ function reportCopyHtml(english, chinese){
 }
 function reportModeLabel(){if(mode==='specific'){const goals=[shape,traj?({low:'Low',mid:'Mid',high:'High'}[traj]+' flight'):null].filter(Boolean);return goals.length?'Goal: '+goals.join(' + '):'Specific ball flight'}return'My normal shot'}
 function priorityActionTitleHtml(priority){
- const title=priority.key==='StrikeQuality'?'Make your carry more repeatable':priority.title;
+ const title=priority.key==='StrikeQuality'?'Get more ball speed at the same club speed':priority.title;
  return reportCopyHtml(title,window.__tz(title));
 }
 function practiceActions(plan){
@@ -1000,7 +1000,10 @@ function rowHeadline(r,part){const verdict=part==='direction'?(r.dirv||r.verdict
 }
 function curveFocus(r){const verdict=r.verdict,current=curveHeadlineName(r),target=curveName(r.targetShape),pattern=verdict==='pattern'||verdict==='both';
  if(mode==='specific'&&r.targetShape&&pattern){
-  if(target==='straight')return current==='straight'?'Stabilize your curve':'Reduce your '+current;
+  if(target==='straight'){
+   if(current==='push'||current==='pull')return 'Start closer to the target line';
+   return current==='straight'?'Stabilize your curve':'Reduce your '+current;
+  }
   return current===target?'Stabilize your '+target:'Turn your '+current+' into a '+target;
  }
  if(pattern){

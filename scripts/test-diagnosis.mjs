@@ -909,3 +909,50 @@ assert.equal(boundedReports.isolated.zh.match(/一球明顯往左彎/g)?.length,
 assert.doesNotMatch(boundedReports.noCard.en,/miss/i);
 assert.doesNotMatch(boundedReports.noCard.zh,/一球/);
 console.log("Bilingual coaching and consistency-summary regressions passed.");
+
+const examinerFollowUp = vm.runInContext(`(() => {
+ const run = (readings, handedness) => {
+  club='7 Iron';level='low';hand=handedness;mode='specific';shape='Straight';traj=null;
+  knowledge(prepareShots(readings).shots);
+  const report=deterministicReport();
+  draw(report);
+  const titles=practiceActions(report.practicePlan).map(action=>action.title);
+  return {keys:report.priorities.map(priority=>priority.key),titles,
+   carry:report.consistency[0].metrics.carry.status,shapes:CALC[0].pattern.counts,
+   causes:$('bridge').innerHTML,recap:$('recap').innerHTML,work:$('weak').innerHTML};
+ };
+ const base = i => ({shot_no:i+1,club:'7 Iron',carry:155+i/10,ball_speed:110+i/10,
+  club_speed:85,apex:81,launch_dir:0,spin_axis:0,offline:0});
+ const strike = varying => run(Array.from({length:10},(_,i)=>({
+  ...base(i),impact_offset:i<6&&i%2?20:0,impact_height:0,ball_speed:i<6&&i%2?101+i/10:110+i/10,
+  carry:varying?(i%2?170:135)+i/10:155+i/10,
+ })),'right');
+ const starts=[];
+ for(const hand of ['right','left'])for(const type of ['Push','Pull']){
+  const side=(hand==='left'?-1:1)*(type==='Push'?1:-1);
+  starts.push({hand,type,...run(Array.from({length:10},(_,i)=>({
+   ...base(i),launch_dir:side*3,offline:side*9,spin_axis:0,
+  })),hand)});
+ }
+ return {stable:strike(false),variable:strike(true),starts};
+})()`,context);
+const efficiencyTitle = /data-report-en="Get more ball speed at the same club speed" data-report-zh="在相同桿速下提高球速"/;
+assert.equal(examinerFollowUp.stable.carry,"PASS");
+assert.deepEqual(plain(examinerFollowUp.stable.keys),["StrikeQuality"]);
+assert.match(examinerFollowUp.stable.titles[0],efficiencyTitle);
+assert.equal(examinerFollowUp.variable.carry,"FAIL");
+assert.deepEqual(plain(examinerFollowUp.variable.keys),["Distance","StrikeQuality"]);
+assert.match(examinerFollowUp.variable.titles[0],/data-report-en="Make your carry more repeatable"/);
+assert.match(examinerFollowUp.variable.titles[1],efficiencyTitle);
+for(const sample of [examinerFollowUp.stable,examinerFollowUp.variable,...examinerFollowUp.starts]){
+ for(const title of sample.titles){
+  assert.ok([sample.work,sample.causes,sample.recap].every(html=>html.includes(title)));
+ }
+}
+for(const {hand,type,keys,shapes,titles} of examinerFollowUp.starts){
+ const label=hand+" "+type;
+ assert.deepEqual(plain(shapes),{[type]:10},label);
+ assert.deepEqual(plain(keys),["Curve"],label);
+ assert.match(titles[0],/data-report-en="Start closer to the target line" data-report-zh="讓球更接近目標線起飛"/,label);
+}
+console.log("Examiner follow-up regressions passed for strike efficiency and mirrored Push/Pull.");
