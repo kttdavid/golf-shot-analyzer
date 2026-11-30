@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testGeneratedShots } from "./test-generated-shots.mjs";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
@@ -811,3 +812,36 @@ console.log(JSON.stringify({
     confidence: context.HYBRID_REPORT.confidence,
   },
 }, null, 2));
+
+const analyzeGeneratedCsv = vm.runInContext(`(csv, settings) => {
+  club = settings.club;
+  level = settings.level;
+  hand = settings.hand;
+  mode = 'specific';
+  shape = settings.goal;
+  traj = null;
+  knowledge(prepareShots(parseCsv(csv)).shots);
+
+  const { pattern, goalMatch, accuracy, consistency: { carry, apex } } = CALC[0];
+  const report = deterministicReport();
+  draw(report);
+  const ids = id => [...$(id).innerHTML.matchAll(/data-practice-id="([^"]+)"/g)].map(match => decodeURIComponent(match[1]));
+  return {
+    numeric: {
+      carry: [carry.method, carry.count, carry.mean, carry.tolerance, carry.maxDeviation],
+      apex: [apex.method, apex.count, apex.tolerance, apex.observedRange],
+    },
+    classification: {
+      counts: pattern.counts,
+      goal: [goalMatch.status, goalMatch.matched, goalMatch.eligible, goalMatch.total],
+      accuracy: [accuracy.verdict, accuracy.onTarget, accuracy.eligible, accuracy.total],
+      twoSided: accuracy.twoSided,
+      carry: carry.status,
+      apex: apex.status,
+    },
+    priorities: report.practicePlan.map(item => item.id),
+    sections: ['weak', 'bridge', 'recap'].map(ids),
+    unusual: report.notable.flatMap(event => event.shots),
+  };
+}`, context);
+testGeneratedShots((csv, settings) => plain(analyzeGeneratedCsv(csv, settings)));
