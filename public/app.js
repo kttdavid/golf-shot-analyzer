@@ -141,49 +141,14 @@ function reportCopyHtml(english, chinese){
   const attr=value=>esc(value).replace(/"/g,'&quot;');
   return '<span data-report-en="'+attr(english)+'" data-report-zh="'+attr(chinese)+'">'+esc(english)+'</span>';
 }
-function summaryCopy(priorities,events){
-  const event=events[0];
-  const lines=priorities.map(priority=>reportCopy(priority.copyId,priority.copyVars));
-  if(!lines.length){
-    lines.push(dataGap().length?reportCopy('summary.limited'):event?reportCopy('summary.isolated'):hasBallFlightConsistencyFinding()?reportCopy('summary.consistencyOnly'):mode==='specific'?reportCopy('summary.matched'):reportCopy('summary.clear'));
-  }
-  const alreadyDescribed=event?.type==='short_carry'&&event.count===1
-    &&priorities.some(priority=>priority.club===event.club&&priority.detailExample?.shot===event.shots[0]);
-  if(event&&!alreadyDescribed)lines.push(reportCopy('summary.event',event));
-  return lines.join('');
-}
 function reportModeLabel(){if(mode==='specific'){const goals=[shape,traj?({low:'Low',mid:'Mid',high:'High'}[traj]+' flight'):null].filter(Boolean);return goals.length?'Goal: '+goals.join(' + '):'Specific ball flight'}return'My normal shot'}
-function priorityActionPhrase(p){
- if(p.shapeMismatch){
-  if(p.shapeTarget==='draw')return{lead:'with an in-to-out path and',factor:'a face slightly '+(hand==='left'?'left':'right')+' of target but closed to the path'};
-  if(p.shapeTarget==='fade')return{lead:'with an out-to-in path and',factor:'a face slightly '+(hand==='left'?'right':'left')+' of target but open to the path'};
-  return{lead:'by aligning',factor:'face and path near the target line'};
- }
- if(!p.focus)return null;
- const key=p.focus.key,metric=p.focus.metric.toLowerCase(),pattern=p.resultVerdict==='pattern'||p.resultVerdict==='both',both=p.resultVerdict==='both';
- if(p.key==='Height'&&key==='dyn_loft'){const move=p.heightDirection==='low'?'higher':p.heightDirection==='high'?'lower':null,stable=p.heightConsistencyProblem;if(move&&stable)return{lead:'with '+move+', more consistent',factor:metric};if(move)return{lead:'with '+move,factor:metric};return{lead:'with more consistent',factor:metric}}
- if(key==='face_to_path')return{lead:'by stabilizing',factor:metric};
- if(key==='face_angle'){if(pattern)return{lead:both?'by moving and stabilizing face angle around':'by moving face angle toward',factor:p.intendedStart?'the intended start line':'the target line'};return{lead:'by stabilizing',factor:metric}}
- if(key==='path'){if(pattern)return{lead:both?'by moving and stabilizing club path around':'by moving club path toward',factor:'the target line'};return{lead:'by stabilizing',factor:metric}}
- if(p.key==='Distance'&&key==='low_point_delivery')return p.focus.direction.startsWith('Improve')?{lead:'by improving',factor:'low-point position and repeatability'}:{lead:'with a more repeatable',factor:metric};
- if(key==='centeredness_mm'&&p.key!=='StrikeQuality')return{lead:'with a more repeatable',factor:'strike spot'};
- if(['spin_loft','aoa','club_speed'].includes(key))return{lead:'with more consistent',factor:metric};
- return key==='centeredness_mm'?null:{lead:'by improving',factor:metric};
-}
-function priorityActionTitleHtml(p){
- if(p.focus?.key==='face_angle'&&p.key==='LandingDirection'){
-  if(p.resultVerdict==='consistency')return em(p.title);
-  return reportCopyHtml('Make your start line more repeatable','讓起飛方向更穩定');
- }
- if(p.focus?.key==='height_impact'){
-  const {metric,metricZh}=p.focus;
-  return reportCopyHtml('Check '+metric.toLowerCase()+' for a steadier flight','想讓彈道更穩，先留意'+metricZh);
- }
- const action=priorityActionPhrase(p);return em(p.title)+(action?' <span>'+esc(action.lead)+'</span> <span>'+esc(action.factor)+'</span>':'')
+function priorityActionTitleHtml(priority){
+ const title=priority.key==='StrikeQuality'?'Make your carry more repeatable':priority.title;
+ return reportCopyHtml(title,window.__tz(title));
 }
 function practiceActions(plan){
  return plan.map(({id,priority,factors,directionEvidence,related,coaching})=>({
-  id:encodeURIComponent(id),title:coaching.title?reportCopyHtml(coaching.title.en,coaching.title.zh):priorityActionTitleHtml(priority),
+  id:encodeURIComponent(id),title:priorityActionTitleHtml(priority),
   detail:reportCopyHtml(coaching.practice.en,coaching.practice.zh),
   reasons:coaching.reasons,factors,directionEvidence,related,
  }));
@@ -206,7 +171,7 @@ function draw(d){d=(d&&typeof d==='object')?d:{};const A=x=>Array.isArray(x)?x:(
   const plan=d.practicePlan||[],actions=practiceActions(plan);
   drawFlight(actions);
   $('session-context').textContent=(d.context?.club||CALC[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
-  $('sum').innerHTML=reportCopyHtml(d.summary||'',summaryCopy(plan.map(item=>item.priority),d.notable));
+  $('sum').innerHTML=reportCopyHtml(d.summary||'',d.summaryZh);
   $('kpis').innerHTML=d.kpis.map(k=>`<div class="stat"><span class="mut">${esc(k.label)}</span><b>${esc(k.value)}</b><small class="mut">${esc(k.note)}</small></div>`).join('');
   $('weak').innerHTML=actions.length?actions.map(practiceCard).join(''):'<div class="card summary-card"><h3>No practice priority stands out in this sample</h3><p>'+(dataGap().length?'Some checks were unavailable: '+esc(dataGap().join(' · '))+'.':d.notable.length?'See the unusual shot below for the clearest observation.':'Use these shots as a baseline for your next session.')+'</p></div>';
   drawNotable(d.notable);
@@ -1254,7 +1219,7 @@ function rowPriority(b,r){
    copyVars:{target:curveName(r.targetShape)},score:shapeMismatch?120:90,title,
    detail:shapeMismatch?shapePriorityDetail(r):r.got+'.',
    sentence:shapeMismatch?'Your shots often missed the selected '+curveName(r.targetShape)+' shape.':observation+'.',
-   resultVerdict:r.verdict,shapeMismatch,shapeTarget:curveName(r.targetShape),missShots:shapeMismatch?r.goalMisses:null};
+   resultVerdict:r.verdict,shapeMismatch,missShots:shapeMismatch?r.goalMisses:null};
  }
  if(r.dim==='Height'){
   const observation=rowHeadline(r),specific=!!r.heightAssessment.target;
@@ -1289,18 +1254,37 @@ function outcomePriorities(){
  }
  return outcomes.sort((a,b)=>b.score-a.score||a.club.localeCompare(b.club)||a.key.localeCompare(b.key));
 }
-function hasBallFlightConsistencyFinding(){
- return CALC.some(({consistency})=>[consistency.apex,consistency.carry,consistency.launch_dir].some(result=>result.status==='FAIL'));
-}
+const SUMMARY_CONSISTENCY_METRICS={
+ carry:'carry distance',apex:'flight height',offline:'landing offset',launch_dir:'start direction',ball_speed:'ball speed',
+};
 function reportSummary(priorities,clubName){
- if(priorities.length)return priorities.map(priority=>priority.sentence).join(' ');
- if(dataGap().length)return 'The available readings give a partial picture of this session.';
- if(hasBallFlightConsistencyFinding())return 'No practice priority stands out in this sample. See the consistency findings below.';
- return 'Your '+clubName+' shots show no clear performance problem from this sample.';
+ const failed=Object.keys(SUMMARY_CONSISTENCY_METRICS).filter(key=>CALC.some(
+  ({consistency})=>consistency[key].status==='FAIL'));
+ const en=priorities.map(priority=>priority.sentence);
+ const zh=priorities.map(priority=>reportCopy(priority.copyId,priority.copyVars));
+ if(!en.length){
+  const limited=dataGap().length>0;
+  en.push(failed.length?'No practice priority stands out in this sample.':
+   limited?'The available readings give a partial picture of this session.':
+   'Your '+clubName+' shots show no clear performance problem from this sample.');
+  zh.push(reportCopy(failed.length?'summary.consistencyOnly':limited?'summary.limited':'summary.clear'));
+ }
+ if(failed.length){
+  en.push('Outside the consistency limits: '+failed.map(key=>SUMMARY_CONSISTENCY_METRICS[key]).join(', ')+'.');
+  zh.push(reportCopy('summary.consistencyMetrics',{metrics:failed}));
+ }
+ return {en,zh};
 }
 function reportSummaryWithEvents(priorities,events,clubName){
- const lead=reportSummary(priorities,clubName);
- return events.length?lead+' '+events[0].title+'.':lead;
+ const {en,zh}=reportSummary(priorities,clubName);
+ const event=events[0];
+ const alreadyDescribed=event?.type==='short_carry'&&event.count===1
+  &&priorities.some(priority=>priority.club===event.club&&priority.detailExample?.shot===event.shots[0]);
+ if(event&&!alreadyDescribed){
+  en.push(event.title+'.');
+  zh.push(reportCopy('summary.event',event));
+ }
+ return {en:en.join(' '),zh:zh.join('')};
 }
 function eventPriorityKey(type){if(['low_flight','high_flight'].includes(type))return'Height';if(['right_curve','left_curve'].includes(type))return'Curve';if(['start_right','start_left'].includes(type))return'Direction';if(['right_finish','left_finish'].includes(type))return'LandingDirection';if(['short_carry','speed_loss'].includes(type))return'Distance';return null}
 function factorMetric(x){return{low_point_delivery:'Low point',centeredness_mm:'Strike spot',dyn_loft:'Dynamic loft',spin_loft:'Spin loft',aoa:'Attack angle',club_speed:'Club speed',face_to_path:'Face to path',face_angle:'Face angle',path:'Club path'}[x.key]||x.meta.name}
@@ -1642,7 +1626,6 @@ function directionCoaching(item,shots){
    zh:'實測起飛方向與彎曲多次偏離你選的球形。同步記錄每球的桿面角與桿頭路徑，再找需要微調的地方。'}],
  };
  if(key==='face_to_path'||!key&&settleCurve)return {
-  title:key?null:{en:'Check what makes the ball curve too far',zh:'找出球為什麼彎得太多'},
   practice:{en:'Mark impact with face spray for six shots. Keep the same start window and compare face to path and strike location on the shots that curve farther.',
    zh:'用桿面噴劑記錄六球，瞄同一個起飛窗口。比較彎幅較大和回到目標區的球，看看桿面與路徑的差異，以及擊球點是否也偏了。'},
   reasons:result,
@@ -1657,8 +1640,7 @@ function directionCoaching(item,shots){
     zh:'用桿面噴劑記錄六球。挑起飛方向相近的球，比較擊在中心與偏心時的彎幅。'}
   :{en:'Hit six shots at one target. Note where each ball starts and whether it curves farther off line, then compare those two patterns separately.',
     zh:'對同一目標打六球。每球記下往哪裡起飛、有沒有越彎越偏，再分開比較這兩種情況。'};
- const checkContact=key==='centeredness_mm'||strike||e.contactConflicts.length;
- return {title:{en:checkContact?'Check how strike location affects curve':'Separate the start line from the curve',zh:checkContact?'複核擊球點如何影響彎曲':'分開檢查起飛方向和彎曲幅度'},practice,
+ return {practice,
   reasons:result.length||factors.length?result:[{en:priority.detail+' Recording start and curve together will show which change to practice first.',
    zh:'落點讀數顯示多球偏離目標。現有量測還不足以確定應該調整哪個桿頭因素。'}]};
 }
@@ -1740,12 +1722,7 @@ function carryCoaching(item,shots){
   :comparison?.kind==='spin'?DELIVERY_PRACTICE.spin_loft
   :{en:'Hit six balls at your normal speed and mark each strike. Log ball speed, launch and carry, then compare shots outside your carry window with the ones inside it.',
     zh:'用平常桿速打六球並標記擊球點。記下球速、起飛角與 carry，把飛進距離窗口的球和飛出窗口的球對照。'});
- const title=comparison?.kind==='contact'?{en:'Check impact efficiency on the shorter shots',zh:'複核飛短球的觸球效率'}
-  :comparison?.kind==='launch'?{en:'Check what lowers launch on the shorter shots',zh:'找出短球起飛較低的原因'}
-  :comparison?.kind==='spin'?{en:'Compare spin on the shorter shots',zh:'比較短球的轉速'}
-  :{en:short.length?'Check contact and launch on the shorter shots':'Rehearse a single carry window',
-    zh:short.length?'檢查短球的擊球點和起飛角':'練習固定的飛行距離窗口'};
- return {title:key?null:title,practice,reasons:result};
+ return {practice,reasons:result};
 }
 function coachingFor(item,shots){
  if(item.directionEvidence)return directionCoaching(item,shots);
@@ -1756,7 +1733,6 @@ function coachingFor(item,shots){
   reasons:[],
  };
  return {
-  title:item.factors.length?null:{en:'Check strike height and loft for a steadier flight',zh:'複核擊球點高低和動態仰角，讓彈道更穩'},
   practice:DELIVERY_PRACTICE[item.factors[0]?.key]||{en:'Hit six balls at a similar speed and mark each strike. Compare strike height, dynamic loft and attack angle on the balls that fly highest and lowest.',
    zh:'以相近速度打六球並標記擊球點。對照飛得最高和最低的球，比較擊球點高低、動態仰角和入射角。'},
   reasons:item.factors.length?[]:[{en:item.priority.detail+' Comparing high and low shots at similar ball speed will help isolate the contribution from strike and loft.',
@@ -1808,7 +1784,8 @@ function deterministicReport(){
   .sort((a,b)=>b.score-a.score).slice(0,2);
  const limits=(notable.length?[]:outlierNotes()).concat(coverageNotes());
  const confidence=reportConfidence(notable);
- return {summary:reportSummaryWithEvents(priorities,notable,clubName),context:{club:clubName,shots:SHOTS.length,mode},
+ const summary=reportSummaryWithEvents(priorities,notable,clubName);
+ return {summary:summary.en,summaryZh:summary.zh,context:{club:clubName,shots:SHOTS.length,mode},
   certainty:confidence.pattern,confidence,kpis:[],strengths:deterministicStrengths(),practicePlan,priorities,factors,
   notable,limits,readingFlags,clubs:[],consistency:CALC.map(group=>({club:group.club,metrics:group.consistency}))};
 }
