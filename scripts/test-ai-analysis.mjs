@@ -259,7 +259,7 @@ test("Google GenAI verifies the configured model and sends the shared prompt and
     assert.equal(schema.additionalProperties, false);
     assert.equal(schema.properties.improvement_focuses.maxItems, 2);
     assert.ok(schema.properties.strengths);
-    assert.match(JSON.stringify(schema), /"enum":\["shot"\]/);
+    assert.match(JSON.stringify(schema), /"enum":\["shot","mean","consistency"/);
     assert.doesNotMatch(JSON.stringify(schema), /"\$schema"|"const"|"maxLength"/);
     generations++;
     return Response.json({ candidates: [{
@@ -333,4 +333,23 @@ test("Gemini distinguishes invalid keys from rejected generation requests", asyn
   assert.deepEqual(await (await endpoint(post(), env)).json(), { error: "gemini_key_rejected" });
   mode = "bad-request";
   assert.deepEqual(await (await endpoint(post(), env)).json(), { error: "gemini_request_rejected" });
+});
+
+test("Gemini can retry a rejected constrained request in JSON mode with full validation", async () => {
+  let calls = 0;
+  let invalid = false;
+  const client = { models: { generateContent: async ({ config }) => {
+    calls++;
+    if (config.responseJsonSchema) throw Object.assign(new Error("Schema rejected"), { status: 400 });
+    assert.equal(config.responseMimeType, "application/json");
+    assert.match(config.systemInstruction, /Return only a JSON object following this schema/);
+    const output = structuredClone(report);
+    if (invalid) output.evidence[0].evidence[0].shot = 60;
+    return successful(output);
+  } } };
+  assert.ok((await analyzeSession(baseline, { client, model: "test-model" })).evidence.length);
+  assert.equal(calls, 2);
+  invalid = true;
+  await assert.rejects(analyzeSession(baseline, { client, model: "test-model" }), { code: "invalid_model_report" });
+  assert.equal(calls, 4);
 });

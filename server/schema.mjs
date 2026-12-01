@@ -96,7 +96,7 @@ export const sessionSchema = object({
 
 const groupId = group.shape.id;
 const field = z.enum(METRICS);
-const cite = z.union([
+export const cite = z.union([
   object({ kind: z.literal("shot"), group: groupId, shot: shotId,
     fields: z.array(z.enum([...READINGS, "shape", "landing", "height_band", "height_class"])).min(1).max(5) }),
   object({ kind: z.enum(["mean", "consistency", "coverage"]), group: groupId, field }),

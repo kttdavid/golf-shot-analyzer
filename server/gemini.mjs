@@ -2,14 +2,30 @@ import { GoogleGenAI } from "@google/genai/web";
 import { z } from "zod";
 import { coachingInstructions } from "./coaching-prompt.mjs";
 import { validateReport } from "./report.mjs";
-import { MAX_BYTES, reportSchema, sessionSchema } from "./schema.mjs";
+import { MAX_BYTES, cite, reportSchema, sessionSchema } from "./schema.mjs";
 
 const DEFAULT_MODEL = "gemini-3.1-flash-lite";
 const MODEL_CACHE_MS = 10 * 60 * 1000;
 const { $schema, ...geminiSchema } = z.toJSONSchema(reportSchema, {
   reused: "ref",
   // Gemini constrains a subset of JSON Schema. The server runs the full validator.
-  override: ({ jsonSchema }) => {
+  override: ({ zodSchema, jsonSchema }) => {
+    if (zodSchema === cite) {
+      // Flatten the repeated citation union for Gemini's constrained decoder.
+      // validateReport still enforces the original union and allowed readings.
+      delete jsonSchema.anyOf;
+      Object.assign(jsonSchema, {
+        type: "object", additionalProperties: false, required: ["kind", "group"],
+        properties: {
+          kind: { type: "string", enum: ["shot", "mean", "consistency", "coverage", "accuracy",
+            "shape_goal", "height_goal", "repeatability", "shapes", "shot_count", "pattern", "benchmark"] },
+          group: { type: "string", description: "A supplied club group ID." },
+          shot: { type: "integer", description: "Required only for kind shot." },
+          fields: { type: "array", items: { type: "string" }, description: "Required only for kind shot. Use supplied reading names." },
+          field: { type: "string", description: "Required only for mean, consistency, coverage, pattern or benchmark." },
+        },
+      });
+    }
     for (const key of ["pattern", "minLength", "maxLength"]) delete jsonSchema[key];
     if (Object.hasOwn(jsonSchema, "const")) {
       jsonSchema.enum = [jsonSchema.const];
@@ -39,7 +55,7 @@ function providerError(error, stage) {
     ? "gemini_key_rejected"
     : status === 403 ? "gemini_access_denied"
     : status === 404 ? "model_unavailable"
-    : status === 400 ? (stage === "generation" ? "gemini_request_rejected" : "gemini_model_check_rejected")
+    : status === 400 ? (stage !== "model_lookup" ? "gemini_request_rejected" : "gemini_model_check_rejected")
     : status === 429 ? "ai_busy" : "ai_unavailable";
   // Keep provider text, credentials and shot data out of application logs.
   console.warn("Gemini request failed", { stage, status: Number.isInteger(status) ? status : null, code });
@@ -50,21 +66,33 @@ export async function analyzeSession(input, { client, model, signal }) {
   const parsed = sessionSchema.safeParse(input);
   if (!parsed.success) throw new AnalysisError(400, "invalid_session");
   const session = parsed.data;
+  const contents = JSON.stringify(session);
+  const config = {
+    systemInstruction: coachingInstructions,
+    responseMimeType: "application/json",
+    maxOutputTokens: 6500,
+    abortSignal: signal,
+  };
   let response;
   try {
     response = await client.models.generateContent({
-      model, contents: JSON.stringify(session),
-      config: {
-        systemInstruction: coachingInstructions,
-        responseMimeType: "application/json",
-        responseJsonSchema: geminiSchema,
-        maxOutputTokens: 6500,
-        abortSignal: signal,
-      },
+      model, contents, config: { ...config, responseJsonSchema: geminiSchema },
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw providerError(error, "generation");
+    const failure = providerError(error, "generation");
+    if (failure.code !== "gemini_request_rejected") throw failure;
+    try {
+      // Some models reject a constrained schema while accepting JSON mode.
+      // Use the same deadline and full local validation for both paths.
+      response = await client.models.generateContent({
+        model, contents, config: { ...config, systemInstruction: coachingInstructions
+          + "\nReturn only a JSON object following this schema: " + JSON.stringify(geminiSchema) },
+      });
+    } catch (retryError) {
+      if (signal?.aborted) throw retryError;
+      throw providerError(retryError, "generation_without_constraint");
+    }
   }
   if (response.candidates?.[0]?.finishReason !== "STOP" || !response.text) {
     throw new AnalysisError(502, "invalid_model_report");
