@@ -1,15 +1,16 @@
 # Golf Shot Analyzer
 
-A bilingual, deterministic golf-shot analyzer for launch-monitor CSV files. It compares ball-flight outcomes first, then ranks at most two measured development priorities.
+A bilingual golf-shot analyzer for launch-monitor CSV files. The app calculates the shot data and official assessments in the browser. Google Gemini writes the coaching report.
 
 ## Commands
 
 ```bash
-npm run dev       # local static server at http://127.0.0.1:3000
-npm test          # diagnosis and regression tests
-npm run build     # run report regressions, then create the Sites deployment artifact
-npm run validate  # validate the built artifact
-npm run check     # run all checks in order
+npm ci            # install dependencies
+npm run dev       # build and serve the production Worker locally at http://127.0.0.1:3000
+npm test          # deterministic and Gemini validation tests
+npm run build     # run regressions and create the Sites Worker artifact
+npm run validate  # verify the artifact and run the complete report workflow with a mock
+npm run check     # build and verify
 ```
 
 ## Source layout
@@ -25,7 +26,28 @@ npm run check     # run all checks in order
 | `scripts/build-site.mjs` | Reproducible Sites artifact builder |
 | `scripts/validate-site.mjs` | Deployment artifact checks |
 
-The report is generated locally from explicit rules. There is no model call, API key, image upload or hidden backend.
+## Google Gemini configuration
+
+| Server-side setting | Purpose |
+|---|---|
+| `GEMINI_API_KEY` | Required secret for the Gemini Developer API |
+| `GEMINI_MODEL` | Optional text model ID. The default is `gemini-3.1-flash-lite` |
+
+Use Node 22 or newer for the toolchain. For a local run, provide the key and optional model as environment variables, then run `npm run dev`. To use a local file, copy `.env.example` to `.env`, set its values and run `npm run dev`. The server binds to `127.0.0.1` and serves the same built Worker as production.
+
+## Production deployment
+
+The existing `.openai/hosting.json` identifies the Golf Shot Analyzer Site. `npm run check` builds and verifies `dist/server/index.js`, a self-contained Sites Worker. Ship the verified `dist/` artifact as a **server-backed** Site version. The Site serves the application and the same-origin `POST /api/ai-analysis` route from that Worker.
+
+After deployment is authorized, configure `GEMINI_API_KEY` as a secret in the Site's runtime environment. Set `GEMINI_MODEL` only if the default should be overridden. The endpoint checks the configured model through the Gemini Developer API with that key and caches successful checks briefly. Use a project with sufficient quota and a model that supports text generation and structured output. The current custom-access Site expects a signed-in visitor. Retain the Site access policy when publishing this version.
+
+The endpoint validates and bounds the request, applies a deadline to model validation and report generation, and checks Gemini's structured output before it returns a report. The application returns to the upload and settings form on error with the file ready for another attempt. Regression tests use a mocked Gemini transport and do not require credentials.
+
+## Shot data and privacy
+
+Importing CSV data and calculating the shot statistics happen locally in the browser. Selecting **Analyze my game** sends allowlisted, anonymized readings, selected settings and official assessment results to Google Gemini. The payload uses session-local shot numbers and generic club categories. Names, filenames, original identifiers and the raw CSV are excluded. Google may use free-tier requests to improve its products. Use synthetic data for free-tier tests and review Google's terms before sending player data. [Gemini API terms](https://aistudio.google.com/docs/terms)
+
+Charts and official checks come from the deterministic readings. Gemini writes the summary, strengths, up to two priorities, and the explanation of the evidence. The server inserts numbers from checked references. Assess the quality of the interpretation separately from the verified citations.
 
 ## Glossary animations
 

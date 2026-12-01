@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -80,17 +81,27 @@ assert.doesNotMatch(summary.nodeValue, /[A-Za-z]{3,}/);
 assert.match(summary.nodeValue, /彎曲方向或幅度.*中彈道.*一球明顯偏左/);
 const shotModel = await readFile(path.join(root, "public", "shot-model.js"), "utf8");
 
-const { default: deployedWorker } = await import("data:text/javascript;base64," + Buffer.from(worker).toString("base64"));
-const phase3Assets = Object.fromEntries(await Promise.all(["phase3a.js", "phase3b.js", "phase3a-report.js"].map(async name =>
+const { default: deployedWorker } = await import(pathToFileURL(path.join(root, "dist", "server", "index.js")));
+for (const route of ["/ai-preview.js", "/ai-payload.js", "/ai-preview.css", "/server/gemini.mjs"]) {
+  const response = await deployedWorker.fetch(new Request("https://test.invalid" + route));
+  assert.equal(response.status, 404, "Prototype and server source are not public routes");
+}
+const api = await deployedWorker.fetch(new Request("https://test.invalid/api/ai-analysis"));
+assert.equal(api.status, 405, "Production Worker includes the analysis endpoint");
+assert.equal(api.headers.get("allow"), "POST");
+const phase3Assets = Object.fromEntries(await Promise.all(["phase3a.js", "phase3b.js", "phase3a-report.js", "analysis-payload.js"].map(async name =>
   ["/" + name, await readFile(path.join(root, "public", name), "utf8")])));
 const servedAssets = {...phase3Assets,"/":html,"/app.js":app,"/shot-model.js":shotModel,"/i18n.js":i18n,"/styles.css":styles};
 for (const [route, expected] of Object.entries(servedAssets)) {
   const response = await deployedWorker.fetch(new Request("https://test.invalid" + route));
   assert.equal(response.status, 200, "Worker serves " + route);
-  assert.equal(await response.text(), expected, "Worker serves the exact tested source for " + route);
+  const body = await response.text();
+  assert.equal(body, expected, "Worker serves the exact tested source for " + route);
+  assert.doesNotMatch(body, /ANTHROPIC_API_KEY|GEMINI_API_KEY|OPENAI_API_KEY|x-goog-api-key/);
 }
 
 assert.equal(hosting.project_id, "appgprj_6aff76f11fb48191bee526a4aea6a060");
+assert.equal(hosting.static, undefined, "Sites builds must deploy the Worker rather than a static directory");
 assert.match(worker, /Golf Shot Analyzer/);
 assert.doesNotMatch(worker, /\/api\/analyze|golf-shot-analyzer-rho\.vercel\.app/);
 assert.match(html, /Tap or drag your shot CSV here/);
@@ -108,7 +119,7 @@ assert.match(shotModel, /function eventDependency\(type,items,shots,options\)/);
 assert.match(shotModel, /function eventBaselineStable\(type,items,shots,options\)/);
 assert.match(worker, /\/shot-model\.js/);
 assert.match(app, /const decision=phase3aDecision\(\)/);
-assert.match(app, /drawPhase3A\(decision,duplicates\)/);
+assert.match(app, /drawPhase3A\(decision,duplicates,report\)/);
 assert.match(app, /function outcomeSummary\(shots,club,consistency\)/);
 assert.match(shotModel, /function evaluateConsistency\(/);
 assert.doesNotMatch(app, /Measured outcome checks/);
@@ -172,7 +183,7 @@ assert.match(app, /stroke-width="2\.2" stroke-linecap="round"/);
 assert.doesNotMatch(app, /stroke-width="2" stroke-dasharray="4 3"/);
 assert.match(html, /accept="\.csv,text\/csv"/);
 assert.doesNotMatch(html, /accept="image\/\*/);
-assert.doesNotMatch(worker, /ANTHROPIC_API_KEY|GEMINI_API_KEY|OPENAI_API_KEY/);
+assert.doesNotMatch(worker, /ANTHROPIC_API_KEY|OPENAI_API_KEY/);
 assert.doesNotMatch(worker, /unknown-club-11-shots/);
 assert.doesNotMatch(html, /claude-shim/);
 

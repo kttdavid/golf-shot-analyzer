@@ -4,13 +4,21 @@
   "private": true,
   "description": "Deterministic launch-monitor CSV analysis in English and Traditional Chinese",
   "scripts": {
-    "dev": "node dev.js",
-    "test": "node scripts/test-diagnosis.mjs",
+    "dev": "node scripts/build-site.mjs --skip-tests && node --env-file-if-exists=.env dev.js",
+    "test": "node scripts/test-diagnosis.mjs && node --test scripts/test-ai-analysis.mjs",
     "build": "node scripts/build-site.mjs",
-    "validate": "node scripts/validate-site.mjs",
+    "validate": "node scripts/validate-site.mjs && node --test scripts/test-production-flow.mjs",
     "check": "npm run build && npm run validate"
   },
   "engines": {
-    "node": ">=18"
-  }
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "type": "module"
 }

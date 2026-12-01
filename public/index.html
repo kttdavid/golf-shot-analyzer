@@ -44,16 +44,18 @@
    <div id="adv" class="hide" style="margin-top:14px"><span class="mut">Shot shape (optional)</span><div class="lv2" data-g="shape" style="margin:6px 0 12px"><button type="button" data-v="Straight" aria-pressed="false">Straight</button><button type="button" data-v="Draw" aria-pressed="false">Draw</button><button type="button" data-v="Fade" aria-pressed="false">Fade</button></div><span class="mut">Height (optional)</span><div class="lv2" data-g="traj" style="margin-top:6px"><button type="button" data-v="low" aria-pressed="false">Low</button><button type="button" data-v="mid" aria-pressed="false">Mid</button><button type="button" data-v="high" aria-pressed="false">High</button></div></div></div>
   <div class="bar">
     <span class="mut" id="count">No CSV selected</span>
-    <button class="btn" id="go" disabled>Analyze my game →</button>
+    <button class="btn" id="go" aria-describedby="analysis-privacy" disabled>Analyze my game →</button>
   </div>
-  <div class="err hide" id="err"></div>
+  <p class="mut analysis-privacy" id="analysis-privacy"><span data-report-en="When you analyze, shot measurements, settings and calculated results are sent to Google Gemini. Names, filenames and the original CSV stay in your browser." data-report-zh="開始分析後，擊球量測、所選設定和計算結果會傳送至 Google Gemini。姓名、檔名和原始 CSV 留在瀏覽器內。">When you analyze, shot measurements, settings and calculated results are sent to Google Gemini. Names, filenames and the original CSV stay in your browser.</span>
+    <span data-report-en="Google may use free-tier requests to improve its products." data-report-zh="Google 可能會使用免費方案的請求內容來改善產品。">Google may use free-tier requests to improve its products.</span>
+    <a href="https://aistudio.google.com/docs/terms" target="_blank" rel="noopener noreferrer"><span data-report-en="Google’s data terms" data-report-zh="Google 資料使用條款">Google’s data terms</span></a></p>
+  <div class="err hide" id="err" role="alert"></div>
 </section>
 
 <!-- LOADING -->
-<section id="load" class="hide" style="text-align:center">
-  <h2 style="margin:36px 0 4px">Thinking it through…</h2><p class="mut" style="margin:0 0 18px">Checking the ball-flight measurements in your session.</p><div id="steps" style="text-align:left;max-width:480px;margin:0 auto"></div>
-  <p><b id="ltxt" style="display:none">Reading your shots…</b></p>
-  <p class="mut">This can take a minute or two.</p>
+<section id="load" class="hide analysis-loading" role="status" aria-live="polite">
+  <h2><span data-report-en="Analyzing your shots…" data-report-zh="正在分析你的擊球資料…">Analyzing your shots…</span></h2>
+  <p class="mut"><span class="mini" aria-hidden="true"></span> <span id="analysis-status"></span></p>
 </section>
 
 <!-- PAGE 2 -->
@@ -64,7 +66,8 @@
   </div>
   <section class="summary-section shots-summary">
     <h2>Shots summary</h2>
-    <p id="sum"></p>
+    <div id="sum"></div>
+    <div id="analysis-evidence"></div>
   </section>
   <p class="hint">💡 <b>New to golf data?</b> Tap any <span class="term" style="font-weight:700">underlined term</span> to see what it means in plain English.</p>
   <div class="grid hide" id="kpis"></div>
@@ -103,6 +106,7 @@
 <script src="/phase3a.js"></script>
 <script src="/phase3b.js"></script>
 <script src="/phase3a-report.js"></script>
+<script src="/analysis-payload.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

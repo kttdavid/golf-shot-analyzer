@@ -4,6 +4,7 @@ let csvShots=[];
 let csvName='';
 let uploadsPending=0;
 let level='mid',hand='right',mode='normal',shape=null,traj=null,club=null;
+let analyzing=false;
 
 function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
 function show(id){['p1','load','p2'].forEach(x=>$(x).classList.toggle('hide',x!==id));window.scrollTo(0,0)}
@@ -16,7 +17,7 @@ function render(){
     const b=document.createElement('button');b.type='button';b.className='btn ghost';b.style.width='auto';b.textContent='Remove';b.onclick=()=>{files=[];csvShots=[];csvName='';render()};d.appendChild(b);t.appendChild(d);
   }
   $('count').textContent=csvShots.length?csvShots.length+' shots loaded':'No CSV selected';
-  $('go').disabled=uploadsPending>0||csvShots.length===0||!level||!hand||!club||!mode;
+  $('go').disabled=analyzing||uploadsPending>0||csvShots.length===0||!level||!hand||!club||!mode;
 }
 
 let uploadQueue=Promise.resolve();
@@ -159,20 +160,69 @@ function prepareShots(rows){
  return {shots:kept,duplicates:shots.length-kept.length};
 }
 
+const analysisErrors={
+  analysis_timeout:['Gemini took too long to respond. Your CSV is ready to try again.','Gemini 回應逾時。你的 CSV 已保留，可以再試一次。'],
+  ai_busy:['Gemini is busy. Wait a moment and try again.','Gemini 目前忙碌，請稍候再試。'],
+  invalid_model_report:['Gemini’s response could not be verified against your shots. Please try again.','Gemini 的回覆無法與你的擊球資料核對。請再試一次。'],
+  not_configured:['Gemini analysis hasn’t been configured for this site.','此網站尚未設定 Gemini 分析。'],
+  model_unavailable:['The configured Gemini model is unavailable. Please contact the site owner.','目前設定的 Gemini 模型無法使用。請聯絡網站管理者。'],
+  sign_in_required:['Sign in to the site again to analyze your shots.','請重新登入此網站，再分析擊球資料。'],
+  invalid_session:['The session could not be analyzed. Check the CSV and selected settings.','無法分析這組資料。請確認 CSV 和所選設定。'],
+  session_too_large:['Analyze up to 60 shots and four club groups at a time.','每次最多可分析 60 球和四組球桿。'],
+  ai_unavailable:['Gemini is unavailable right now. Your CSV is ready to try again.','Gemini 暫時無法使用。你的 CSV 已保留，可以再試一次。'],
+};
+function translatedStatus(node,en,zh){
+  node.innerHTML=reportCopyHtml(en,zh);
+  if(window.LANG_GET?.()==='zh')window.__zhDeco(node);
+}
 $('go').onclick=async()=>{
+  if(analyzing||$('go').disabled)return;
+  analyzing=true;
+  $('go').disabled=true;
   $('err').classList.add('hide');
-  show('load');startPlan();
+  const controller=new AbortController();
+  let timeout;
+  show('load');
   try{
+    translatedStatus($('analysis-status'),'Checking your shot measurements…','正在核對擊球量測…');
     const {shots,duplicates}=prepareShots(csvShots);
-    if(!shots.length)throw new Error('No shot data was found in the CSV.');
-    $('ltxt').textContent='Analyzing '+shots.length+' shots\u2026';
+    if(!shots.length)throw new Error('invalid_session');
     knowledge(shots,{outcomesOnly:true});
-    await revealSteps(phase3aSteps());
+    if(shots.length>60||CALC.length>4)throw new Error('session_too_large');
     const decision=phase3aDecision();
-    drawPhase3A(decision,duplicates);(window.LANG_GET&&LANG_GET()==='zh'?window.__zhDeco($('p2')):decorate($('p2')));show('p2');
-  }catch(e){
+    const payload=window.GolfAnalysisPayload.makePayload({
+      inputs:outcomeInputs(),decision,impact:phase3bEvidence(decision),
+      hand,level,mode,shape,height:traj,sourceMode:'unknown',flags:readingFlags,category:cat,
+      isWedge:club=>radCat(club)==='wedge',
+      benchmarks:{
+        landing_fraction:ACCURACY_LIMITS.landingFraction,landing_pass:ACCURACY_LIMITS.passRate,
+        carry_fraction:CONSISTENCY_RULES.carryFraction,goal_match:GOAL_MATCH_RATE,
+        start:PATTERN_LIMITS.startDegrees,spin_axis:PATTERN_LIMITS.spinAxisDegrees,
+      },
+    });
+    translatedStatus($('analysis-status'),'Gemini is preparing your report…','Gemini 正在整理你的分析報告…');
+    timeout=setTimeout(()=>controller.abort(),35000);
+    const response=await fetch('/api/ai-analysis',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal,
+    });
+    if(response.redirected||response.status===401)throw new Error('sign_in_required');
+    const report=await response.json();
+    if(!response.ok)throw new Error(report.error);
+    if(!report.main_problem?.copy||!Array.isArray(report.strengths)||!Array.isArray(report.improvement_focuses))throw new Error('invalid_model_report');
+    drawPhase3A(decision,duplicates,report);
+    if(window.LANG_GET?.()==='zh')window.__zhDeco($('p2'));
+    else decorate($('p2'));
+    show('p2');
+  }catch(error){
     show('p1');
-    const m=$('err');m.textContent='Couldn’t analyze: '+(e&&e.message?e.message:'unknown error')+' Please try again.';m.classList.remove('hide');
+    const message=controller.signal.aborted?'analysis_timeout':error.message;
+    const m=$('err');
+    translatedStatus(m,...(Object.hasOwn(analysisErrors,message)?analysisErrors[message]:analysisErrors.ai_unavailable));
+    m.classList.remove('hide');
+  }finally{
+    clearTimeout(timeout);
+    analyzing=false;
+    render();
   }
 };
 
@@ -1847,7 +1897,6 @@ function normClub(c){c=String(c||'').trim();if(!c)return c;const l=c.toLowerCase
  m=l.match(/^(\d)\s*(?:h|hybrid)$/)||l.match(/^hybrid\s*(\d)$/);if(m)return m[1]+' Hybrid';
  const W={pw:'PW',gw:'GW',aw:'AW',sw:'SW',lw:'LW','pitching wedge':'PW','gap wedge':'GW','sand wedge':'SW','lob wedge':'LW','approach wedge':'AW',dr:'Driver',driver:'Driver','1w':'Driver','1 wood':'Driver'};
  return W[l]||c.toLowerCase().replace(/\s+/g,' ').replace(/\b\w/g,x=>x.toUpperCase())}
-function stepRow(t,d,done){return'<div style="display:flex;gap:10px;margin:14px 0;align-items:flex-start"><span style="flex:none;width:18px;text-align:center;color:var(--acc);font-weight:700;padding-top:2px">'+(done?'\u2713':'<span class="mini"></span>')+'</span><div><b>'+t+'</b><div class="mut" style="font-size:14px">'+d+'</div></div></div>'}
 function thinkSteps(){
  const ft={};
  for(const {pattern} of CALC)for(const [shape,count] of Object.entries(pattern.counts))ft[shape]=(ft[shape]||0)+count;
@@ -1877,7 +1926,6 @@ function thinkSteps(){
  })()],
  ['Connecting results to measured factors',laws.length?(shaky.length?'Measurements to review: '+shaky.join(', '):'Measured club data is steady for your level'):'Not enough club data shown'],
  ['Searching swing geometry for clues',shaky.length?(geo.length?'Possible links: '+geo.join(', '):'Nothing stands out in the swing geometry'):'Not needed, nothing is shaky']]}
-async function revealSteps(rows){clearInterval(planT);const el=$('steps');let h='';for(const r of rows){h+=stepRow(r[0],esc(r[1]),true);el.innerHTML=h+stepRow('Choosing your top priorities','Matching what we found to your goal',false);await new Promise(x=>setTimeout(x,90))}}
 const LC=['#22a06b','#22a06b','#d99a00','#f97316','#8a9a90'],LT=['Excellent','Good','Fair','Needs work','Not shown'];
 function lowPointAssessment(club,v){
  const profile=lowPointProfile(club,v);
@@ -1997,11 +2045,6 @@ function drawCons5(){const el=$('cons'),box=el.parentElement,ti=LI[level]??2;
  const GR=[['Horizontal strike spot','Vertical strike spot','Club speed'],['Face angle','Club path','Face to path'],['Dynamic loft','Attack angle','Spin loft']];
  const showGeo=L.every(tile=>!tile.av)||geo.some(g=>g.position?.warn||g.lv===2||g.lv===3)||L.some(x=>x.lv>=2)||BR.some(b=>b.rows.some(r=>r.consistency.status==='FAIL'));
  el.innerHTML=GR.map(g=>{const t=g.map(n=>L.find(x=>x.n===n)).filter(Boolean);return t.length?'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px">'+t.map(tile2).join('')+'</div>':''}).join('')+'<p class="mut" style="font-size:13px;margin:12px 0 0"><b>Mean ± Tolerance</b><br>The ± number is your biggest miss from your own average, so smaller is steadier. Average shows where you are on average: steady is only good if the average is in the right place.'+(CALC.length>1?' With several clubs, it shows your least steady club.':'')+'</p><details style="margin-top:6px"><summary class="mut" style="font-size:13px;cursor:pointer">What do these mean?</summary><p class="mut" style="font-size:13px;margin:6px 0 0">± is how far your worst shot sits from your average. Limit is what players at your level stay within. Next level is the number to reach to move up. Face to path = face angle minus club path, and spin loft = dynamic loft minus attack angle. They can wobble even when face and path look steady, which moves your landing spot side to side.</p></details>'+(showGeo&&geo.length?'<p style="margin:18px 0 4px;font-weight:600">Swing geometry: possible causes</p><div>'+geo.map(pill).join('')+'</div><p class="mut" style="font-size:13px;margin:6px 0 0">Position references guide the next check; only a measured low-point position is marked as a direct problem.</p>':'')}
-let planT=null;
-function startPlan(){const P=phase3aSteps();let i=0;
- const tick=()=>{if($('load').classList.contains('hide')){clearInterval(planT);return}$('steps').innerHTML=P.slice(0,i+1).map((r,j)=>stepRow(r[0],r[1],j<i)).join('');if(i<P.length-1)i++};
- tick();clearInterval(planT);planT=setInterval(tick,2500)}
-
 window.dtip=t=>{const e=$('dtip');if(e)e.textContent=window.LANG_GET?.()==='zh'&&window.__tz?window.__tz(t):t};
 function drawDisp2(outcomesOnly=false){const el=$('disp'),box=el.parentElement;
  const P=SHOTS.flatMap(shot=>{
@@ -2061,53 +2104,47 @@ function phase3bEvidence(decision){
   evaluateConsistency,consistency:official.consistency,radiusReference:RADREF[radCat(official.club)],rows,
  })));
 }
-function phase3aSteps(){
- return [['Evaluating your ball flight','Direction, shape and distance'],
-  ['Checking flight height','Against your club speed'],
-  ['Checking what repeats','One-sided misses, two-sided misses and shot-to-shot changes']];
-}
-function drawPhase3A(decision,duplicates=0){
- const model=window.Phase3AReport.buildReport(decision,hand,phase3bEvidence(decision));
+function drawPhase3A(decision,duplicates,report){
+ const clubs=window.Phase3AReport.buildAssessments(decision,hand);
  const paired=copy=>reportCopyHtml(copy.en,copy.zh);
  const list=items=>items.length?'<ul>'+items.map(item=>'<li>'+paired(item)+'</li>').join('')+'</ul>':'';
- const multi=model.clubs.length>1;
+ const citations=items=>items.length?'<ul class="analysis-citations">'+items.map(item=>'<li>'+paired(item)+'</li>').join('')+'</ul>':'';
+ const statement=item=>'<p>'+paired(item.copy)+'</p>'+citations(item.citations);
+ const multi=clubs.length>1;
  const clubHeading=name=>multi?'<h4>'+esc(name)+'</h4>':'';
  drawAvail();drawDisp2(true);flightCards2(true);
- $('session-context').textContent=(multi?'Your clubs':model.clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
- $('sum').innerHTML=model.clubs.map(group=>clubHeading(group.club)+paired(group.summary)).join(multi?'<br>':'');
- $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
-    ...(group.landingPassed?[group.landing]:[]),
-  ...group.metGoals,
- ])).join('')||paired({en:'See the independent assessments below.',zh:'請參閱下方各項評估。'});
- const playerFocus=card=>card.player.recommendations.length
-  ?'<h4>'+paired({en:'Recommended impact factors',zh:'建議改善的擊球因素'})+'</h4>'
-   +card.player.recommendations.map(item=>'<div class="player-focus"><b>'+paired(item.direction)
-    +'</b><p>'+paired(item.reason)+'</p><p class="mut">'+paired(item.objective)+'</p></div>').join('')
-   +(card.player.caveat?'<p class="mut">'+paired(card.player.caveat)+'</p>':'')
-  :'<p class="mut">'+(card.player.fallbackLabel?'<b>'+paired(card.player.fallbackLabel)+'</b> ':'')
-   +paired(card.player.fallback)+'</p>';
- $('weak').innerHTML=model.cards.length?model.cards.map(card=>
-  '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
-  +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
-  +playerFocus(card)+'<details class="more-impact"><summary>'+paired({en:'Technical analysis',zh:'技術分析'})+'</summary>'
-  +list(card.supporting)+list(card.impactDetails)+'<p class="notable-note">'+paired(card.impact)+'</p>'
-  +list(card.impactNotes)+'</details></div>').join('')
-  :'<div class="card summary-card"><h3>'+paired({en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
- const unusual=model.clubs.flatMap(group=>group.isolated);
+ $('session-context').textContent=(multi?'Your clubs':clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
+ $('sum').innerHTML=paired(report.main_problem.copy)+citations(report.main_problem.citations);
+ $('analysis-evidence').innerHTML='<details class="more-impact"><summary>'+reportCopyHtml('What the data shows','數據顯示什麼')+'</summary>'
+  +report.evidence.map(statement).join('')+report.physics_interpretation.map(item=>{
+   const label=item.level==='supported_association'
+    ?reportCopyHtml('Evidence-supported association','有證據支持的關聯')
+    :reportCopyHtml('Plausible physical relationship','可能的物理關聯');
+   return '<div class="analysis-interpretation"><b>'+label+'</b>'+statement(item)+'</div>';
+  }).join('')+'</details>';
+ $('strong').innerHTML=report.strengths.length?report.strengths.map(statement).join('')
+  :'<p>'+reportCopyHtml('No clear strength stood out in these readings.','這組量測未顯示明確的優勢。')+'</p>';
+ $('weak').innerHTML=report.improvement_focuses.length?report.improvement_focuses.map(item=>
+  '<div class="card summary-card outcome-priority"><h3>'+paired(item.copy)+'</h3>'+citations(item.citations)+'</div>').join('')
+  :'<div class="card summary-card"><h3>'+reportCopyHtml('No improvement priority stands out in this sample.','這組球目前沒有突出的改善重點。')+'</h3></div>';
+ const unusual=clubs.flatMap(group=>group.isolated);
  $('notable-section').classList.toggle('hide',!unusual.length);
  $('notable').innerHTML=list(unusual);
- $('bridge').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
+ $('bridge').innerHTML=clubs.map(group=>clubHeading(group.club)+list([
   group.landing,group.flight,...group.goals,...(group.shapesLine?[group.shapesLine]:[]),
- ])+list(group.extra)).join('');
- $('cons').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.checks)).join('');
+ ])).join('');
+ $('cons').innerHTML=clubs.map(group=>clubHeading(group.club)+list(group.checks)).join('');
  $('more-impact').classList.remove('hide');
- $('recap').classList.add('hide');
- $('limits').classList.toggle('hide',!duplicates&&!readingFlags.length);
+ $('recap').classList.toggle('hide',!report.next_session_goal);
+ $('recap').innerHTML=report.next_session_goal
+  ?'<h3>'+reportCopyHtml('Your next-session focus','下次練習重點')+'</h3>'+statement(report.next_session_goal):'';
+ $('limits').classList.toggle('hide',!duplicates&&!readingFlags.length&&!report.uncertainties.length);
  $('limits').innerHTML=(duplicates?paired({en:'Duplicate shot rows removed: '+duplicates+'.',zh:'已移除 '+duplicates+' 筆重複球資料。'}):'')
   +list(readingFlags.map(flag=>({
    en:'Shot '+flag.shot+' had a suspect club-speed reading. It still counts toward official club-speed consistency.',
    zh:'第 '+flag.shot+' 球的桿頭速度讀值可疑，仍納入正式的桿頭速度穩定度計算。',
-  })));
+  })))+(report.uncertainties.length?'<h3>'+reportCopyHtml('What the data can’t tell us','資料的限制')+'</h3>'
+  +report.uncertainties.map(statement).join(''):'');
 }
 function drawFlight(actions){drawAvail();drawDisp2();flightCards2();drawBridge(actions);drawCons5()}
 
