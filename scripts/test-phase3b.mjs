@@ -10,10 +10,12 @@ export function testPhase3b(vm, context) {
     const decision=phase3aDecision();
     const before=JSON.stringify(decision);
     const evidence=phase3bEvidence(decision);
+    const beforeEvidence=JSON.stringify(evidence);
     if(JSON.stringify(decision)!==before)throw Error('Evidence mutated the Phase 3A decision');
     const legacy=window.Phase3AReport.buildReport(decision,hand);
-    const report=window.Phase3AReport.buildReport(decision,hand,evidence);
+    const report=phase3aReport(decision,evidence);
     drawPhase3A(decision);
+    if(JSON.stringify(decision)!==before || JSON.stringify(evidence)!==beforeEvidence)throw Error('Report mutated scientific decisions');
     return JSON.parse(JSON.stringify({decision,evidence,legacy,report,html:$('weak').innerHTML}));
   }`, context);
   const csv = rows => {
@@ -35,13 +37,17 @@ export function testPhase3b(vm, context) {
   const ids = result => result.decision.priorities.map(item => item.id);
   const verifyReport = result => {
     assert.deepEqual(Object.keys(result.evidence), ids(result), "One evidence result per selected Phase 3A priority");
-    for (const { id, title, player, impact, impactDetails, impactNotes } of result.report.cards) {
+    assert.equal((result.html.match(/data-report-en="Your Ball Flight"/g) ?? []).length, ids(result).length);
+    for (const { id, title, player, impact, impactDetails, impactRelationships, impactNotes } of result.report.cards) {
       const old = result.legacy.cards.find(card => card.id === id);
       assert.deepEqual(title, old.title);
       assert.ok(result.html.includes(impact.en) && result.html.includes(impact.zh));
-      for (const item of [...impactDetails, ...impactNotes]) assert.ok(result.html.includes(item.en) && result.html.includes(item.zh));
-      const copy = player.recommendations.length ? player.recommendations.flatMap(item => [item.direction, item.reason, item.objective])
-        : [player.fallback];
+      for (const item of [...impactDetails, ...impactRelationships, ...impactNotes]) {
+        assert.ok(result.html.includes(item.en) && result.html.includes(item.zh), item.en);
+      }
+      assert.ok(player.measurements.length >= 1 && player.measurements.length <= 2);
+      const copy = [player.flight, ...player.measurements, player.nextGoal,
+        ...[...player.recommendations, ...player.monitoring].flatMap(item => [item.label, item.direction])];
       for (const item of copy) assert.ok(result.html.includes(item.en) && result.html.includes(item.zh));
     }
     assert.match(result.html, /<details class="more-impact"><summary>.*Technical analysis/);
@@ -70,9 +76,19 @@ export function testPhase3b(vm, context) {
   assertFactor(e2, "carry", null);
   assert.deepEqual(evidence(e2).supported, ["contact", "club_speed"]);
   assert.equal(evidence(e2).uncertainty, "COMPETING_FACTORS");
-  assert.match(e2.html, /Supported associations/);
-  assert.match(e2.html, /多項因素同時改變/);
+  assert.match(e2.html, /Evidence-Supported Relationships/);
+  assert.match(e2.html, /moved together in the same comparison/);
+  assert.match(e2.html, /在同一組對照/);
   assert.deepEqual(new Set(recommendations(e2).map(item => item.factor)), new Set(["contact", "club_speed"]));
+  const alternateResponse = structuredClone(e2.evidence);
+  const speed = alternateResponse[e2.decision.priorities[0].id].factors.find(item => item.factor === "club_speed");
+  for (const comparison of speed.comparisons) {
+    comparison.responses = ["launch_dir"];
+  }
+  const makeReport = vm.runInContext("(decision, evidence) => phase3aReport(decision, evidence)", context);
+  const otherChannels = makeReport(e2.decision, alternateResponse).cards[0];
+  assert.ok(otherChannels.impactNotes.some(item => item.en.includes("different ball-flight responses")));
+  assert.ok(otherChannels.impactNotes.every(item => !item.en.includes("moved together")));
 
   const e3Rows = ironLow("E3"), e4Rows = ironLow("E4"), e5Rows = ironLow("E5");
   const e3 = run(e3Rows, { height: "mid" });
@@ -117,8 +133,18 @@ export function testPhase3b(vm, context) {
   assertFactor(ballOnly, "carry", null);
   assert.deepEqual(evidence(ballOnly).supported, []);
   assert.deepEqual(recommendations(ballOnly), []);
-  assert.match(ballOnly.html, /Next session, use the same club and target to compare carry distance/);
+  assert.match(ballOnly.html, /Keep each measured carry within ±5%/);
   verifyReport(ballOnly);
+  const lowDriver = run(changed(e1Fixture.rows, (row, i) => ({
+    height_ft: 12 + i % 2, club_speed_mph: 100, dynamic_loft_deg: null, attack_angle_deg: null,
+    impact_offset_mm: null, impact_height_mm: null, ball_speed_mph: null,
+  })));
+  assertFactor(lowDriver, "carry", null);
+  const lowDriverPlayer = lowDriver.report.cards.find(card => card.id === selected(lowDriver, "carry").id).player;
+  assert.equal(lowDriverPlayer.recommendations.length, 0);
+  assert.match(lowDriverPlayer.nextGoal.en, /within ±5%.*club-speed height reference.*87 ft/);
+  assert.match(lowDriverPlayer.nextGoal.zh, /高度參考.*87 呎/);
+  verifyReport(lowDriver);
   assertFactor(run(changed(e1Fixture.rows, () => ({ face_angle_reference: null }))), "carry", null);
   assertFactor(run(changed(e1Fixture.rows, (row, i) => ({ suspect_fields: i === 9 ? "club_speed_mph" : "" }))), "carry", null);
   const reused = changed(e1Fixture.rows, (row, i) => ({ club_speed_source: i > 0 && i < 8 ? "suspect" : "" }));
@@ -319,6 +345,56 @@ export function testPhase3b(vm, context) {
     face_angle_deg: 4.5, launch_direction_deg: 3.6, spin_axis_deg: 7, offline: 27,
   }));
   assertFactor(run(faceOnly), "landing", "face_angle");
+  const opposite = run(changed(faceOnly, (row, i) => i !== 9 ? {} : ({
+    face_angle_deg: -4.5, launch_direction_deg: -3.6, spin_axis_deg: -7, offline: -27,
+  })));
+  const mixed = structuredClone(opposite.evidence);
+  const landing = mixed[selected(opposite, "landing").id];
+  const displayItem = selected(opposite, "landing");
+  const [right, left] = [1, -1].map(side => displayItem.details.misses.find(miss => miss.side === side));
+  const pairs = [right, left].map(miss => {
+    const sample = landing.measured.find(item => item.affectedId === miss.id);
+    return { ...sample, responses: ["spin_axis"] };
+  });
+  landing.primary = null;
+  landing.uncertainty = "COMPETING_FACTORS";
+  landing.factors.find(item => item.factor === "face_angle").comparisons = [pairs[0]];
+  landing.factors.find(item => item.factor === "path").comparisons = [pairs[1]];
+  const separate = makeReport(opposite.decision, mixed).cards.find(card => card.id === displayItem.id);
+  assert.ok(separate.impactNotes.some(item => item.en.includes("separate shot comparisons") && item.zh.includes("不同的球次對照")));
+  assert.ok(separate.impactNotes.every(item => !item.en.includes("moved together")));
+  assert.match(separate.impactRelationships[0].en, /Face angle.*right/);
+  assert.match(separate.impactRelationships[1].en, /Club path.*left/);
+
+  const normalDraw = run(changed(directionBase, (row, i) => ({
+    carry: i < 9 ? 250 + i : 195, launch_direction_deg: .9, spin_axis_deg: -4, offline: 2,
+  })));
+  assert.equal(normalDraw.decision.clubs[0].assessments.pattern.counts.Draw, 10);
+  assert.ok(normalDraw.decision.priorities.some(item => item.dimension === "carry"));
+  assert.doesNotMatch(normalDraw.html, /intended Straight|直球目標/);
+
+  const leftPattern = run(changed(directionBase, (row, i) => ({
+    launch_direction_deg: -3, spin_axis_deg: -8, face_angle_deg: -3.5, club_path_deg: -.3,
+    offline: i < 2 ? -4 : -30,
+  })));
+  const leftPlayer = leftPattern.report.cards.find(card => card.id === selected(leftPattern, "landing").id).player;
+  assert.match(leftPlayer.flight.en, /8 of 10.*on the left/);
+  assert.ok(leftPlayer.measurements.some(item => /recorded face angle.*club path/.test(item.en)));
+  assert.equal(leftPlayer.recommendations.length, 0);
+  verifyReport(leftPattern);
+
+  const nineFade = run(changed(directionBase.slice(0, 9), (row, i) => ({
+    height_ft: 104, launch_direction_deg: -.7, spin_axis_deg: 3, face_angle_deg: i === 8 ? 1.5 : -.8,
+    club_path_deg: -2.4, offline: i < 7 ? 4 : 21,
+  })), { shape: "Fade", height: "mid" });
+  const nineAssessment = nineFade.decision.clubs[0].assessments;
+  assert.equal(nineAssessment.goalMatch.matched, 9);
+  assert.equal(nineAssessment.goalMatch.status, "match");
+  assert.equal(nineAssessment.heightGoal.status, "match");
+  assert.equal(evidence(nineFade, "landing").uncertainty, "INCOMPATIBLE_LAUNCH");
+  assert.equal(nineFade.report.cards.find(card => card.id === selected(nineFade, "landing").id).player.recommendations.length, 0);
+  assert.match(nineFade.html, /remaining landing misses.*±5%/);
+  verifyReport(nineFade);
   const implausibleFace = changed(faceOnly, (row, i) => i < 8 ? {} : ({ launch_direction_deg: 35, offline: 179 }));
   const implausible = run(implausibleFace);
   const implausibleLanding = evidence(implausible, "landing");
@@ -348,12 +424,12 @@ export function testPhase3b(vm, context) {
   const mirroredTarget = changed(allRight, row => Object.fromEntries(mirroredFields.map(field => [field, -row[field]])));
   const mirroredForward = run(mirroredTarget.reverse(), { hand: "left", shape: "Straight" });
   assert.deepEqual(mirroredForward.evidence, forward.evidence);
-  assert.match(mirroredForward.html, /local face angle of -4\.5°/);
+  assert.match(mirroredForward.html, /Local face angle -4\.5°/);
   const unknownLocal = run(changed(allRight, () => ({ face_angle_reference: "face_center", impact_offset_mm: 13 })), { shape: "Straight" });
   assert.ok(Object.values(unknownLocal.evidence).every(item => item.recommendations.length === 0));
   const noPath = run(changed(allRight, () => ({ club_path_deg: null })), { shape: "Straight" });
   assert.ok(Object.values(noPath.evidence).every(item => item.recommendations.length === 0));
-  assert.match(noPath.html, /Ball-flight objective/);
+  assert.match(noPath.html, /Next Session Goal/);
   const nearRight = run(changed(allRight, () => ({ face_angle_deg: .9, launch_direction_deg: .7, offline: 3 })), { shape: "Straight" });
   assert.ok(nearRight.decision.priorities.some(item => item.dimension === "shape"));
   assert.ok(Object.values(nearRight.evidence).every(item => item.recommendations.length === 0));
@@ -366,8 +442,8 @@ export function testPhase3b(vm, context) {
   const unrelatedCarry = evidence(unrelatedStartGoal, "carry");
   assert.equal(unrelatedCarry.target, null);
   assert.deepEqual(unrelatedCarry.recommendations, []);
-  assert.match(unrelatedStartGoal.report.cards.find(card => card.id === selected(unrelatedStartGoal, "carry").id).player.fallback.en,
-    /compare carry distance/);
+  assert.match(unrelatedStartGoal.report.cards.find(card => card.id === selected(unrelatedStartGoal, "carry").id).player.nextGoal.en,
+    /Keep each measured carry within ±5%/);
   verifyReport(unrelatedStartGoal);
   const pathOnly = changed(directionBase, (row, i) => i < 8 ? {} : ({
     ...arcGeometry(2, -6, 49, 54), launch_direction_deg: -.6, spin_axis_deg: 15, offline: 23,
@@ -426,7 +502,7 @@ export function testPhase3b(vm, context) {
   const tiedVertical = run(changed(vertical, (row, i) => i < 8 ? {} : ({ attack_angle_deg: -3, dynamic_loft_deg: 8 })), { height: "mid" });
   assert.deepEqual(evidence(tiedVertical, "height").supported, ["contact", "aoa", "dyn_loft"]);
   assert.deepEqual(recommendations(tiedVertical, "height"), [], "Equal support for three factors must not select the first two");
-  assert.match(tiedVertical.html, /compare apex height with this session/);
+  assert.match(tiedVertical.html, /Put at least 70% of measured shots in your chosen height band/);
 
   const heel = changed(directionBase, (row, i) => ({
     impact_offset_mm: i < 8 ? 12 : -12, launch_direction_deg: .2, offline: i < 8 ? -5 : 26,
@@ -449,7 +525,7 @@ export function testPhase3b(vm, context) {
   assert.equal(evidence(confoundedResult, "landing").uncertainty, "COMPETING_FACTORS");
   assert.match(confoundedResult.html, /Projected start/);
   assert.match(confoundedResult.html, /projected start and bend both shifted toward the miss/);
-  assert.match(confoundedResult.html, /Several factors changed together/);
+  assert.match(confoundedResult.html, /These comparisons leave more than one plausible contributor/);
   for (const original of [heel, confounded, directlyTrackedHeel]) {
     const left = changed(original, row => ({ ...Object.fromEntries(mirroredFields.map(field => [field, -row[field]])),
       face_to_path_deg: -row.face_to_path_deg, curve_yd: row.curve_yd == null ? null : -row.curve_yd,
