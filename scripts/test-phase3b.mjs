@@ -180,6 +180,18 @@ export function testPhase3b(vm, context) {
   assert.deepEqual(evidence(repeat, "repeatability").geometry, []);
   assert.equal(repeat.decision.clubs[0].assessments.landingAccuracy.onTarget, 10);
 
+  const spinRoutes = changed(directionBase, (row, i) => ({
+    offline: i < 5 ? 5 : -6, launch_direction_deg: i < 5 ? .7 : 1.6,
+    spin_axis_deg: i < 5 ? 1.2 : -10, face_angle_deg: i < 5 ? .2 : 1.2,
+  }));
+  assertFactor(run(spinRoutes), "repeatability", null);
+  const wrongCurve = changed(directionBase, (row, i) => ({
+    ...arcGeometry(2, 4, 49, 54),
+    launch_direction_deg: i < 6 ? 2 : 1.6, spin_axis_deg: i < 6 ? -6 : 6,
+    face_angle_deg: i < 6 ? 1 : .6,
+  }));
+  assertFactor(run(wrongCurve, { shape: "Draw" }), "shape", null);
+
   const eResults = [e1, e2, e3, e4, e5].map((result, index) => ({
     case: "E" + (index + 1), priorities: result.decision.priorities.map(({ dimension, id }) => ({
       dimension, factor: result.evidence[id].primary?.factor ?? "Not Determined",

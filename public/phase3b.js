@@ -47,11 +47,20 @@
     return { affected, baseline };
   }
 
-  function outcome(a, b, dimension, miss) {
+  function outcome(a, b, priority, miss, flightLimits) {
+    const { dimension } = priority;
     const field = { carry: 'carry', height: 'apex', landing: 'offline', start: 'launch_dir', curve: 'spin_axis' }[dimension];
     if (!field) {
-      const fields = ['launch_dir', 'spin_axis'];
-      return fields.filter(key => delta(a, b, key));
+      const channels = [];
+      if (dimension === 'shape') {
+        if (a.pattern?.startSide !== b.pattern?.startSide) channels.push('launch_dir');
+        if (a.pattern?.curveSide !== b.pattern?.curveSide) channels.push('spin_axis');
+      } else if (dimension === 'repeatability' && flightLimits) {
+        const { launchGap, spinGap } = priority.details.evidence;
+        if (launchGap >= flightLimits.launchSeparation) channels.push('launch_dir');
+        if (spinGap >= flightLimits.spinSeparation) channels.push('spin_axis');
+      }
+      return channels.filter(key => delta(a, b, key));
     }
     if (field === 'offline' && [a, b].some(row => row.offlineSource === 'modeled')) return [];
     const difference = delta(a, b, field);
@@ -197,7 +206,7 @@
     const candidates = new Map(Object.keys(FACTORS).map(factor => [factor, { comparisons: [], isolated: [], opposed: false }]));
     const observations = new Map(Object.keys(GEOMETRY).map(key => [key, []]));
     for (const a of group.affected) for (const b of group.baseline) {
-      const channels = outcome(a, b, priority.dimension, misses.get(a.id));
+      const channels = outcome(a, b, priority, misses.get(a.id), context.flightLimits);
       if (!channels.length) continue;
       for (const [factor, fields] of Object.entries(FACTORS)) {
         if (!pairHas(a, b, fields) || !fields.some(field => a[field] !== b[field])) continue;

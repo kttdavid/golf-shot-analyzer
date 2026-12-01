@@ -2044,7 +2044,8 @@ function outcomeInputs(){
 }
 function phase3bEvidence(decision){
  return window.Phase3B.evaluate(decision,outcomeInputs().map(({official,rows})=>({
-  club:official.club,clubClass:cat(official.club),wedge:radCat(official.club)==='wedge',rows,
+  club:official.club,clubClass:cat(official.club),wedge:radCat(official.club)==='wedge',
+  flightLimits:window.Phase3A.V1,rows,
  })));
 }
 function phase3aSteps(){
