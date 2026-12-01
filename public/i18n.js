@@ -78,7 +78,7 @@ var EX={
 'Your game,':'你的球技，','decoded':'完整解讀','New to golf data?':'第一次看高爾夫數據？','Tap any':'點選任何','underlined term':'有底線的詞','to see what it means in plain English.':'就能看到白話解釋。',
 'Ball-flight assessments':'球路評估','See official consistency checks':'查看正式穩定度檢查','Checking the ball-flight measurements in your session.':'正在檢查這組球的球路量測。','Your clubs':'球桿組合',
 'Shots summary':'本次擊球摘要','What you do well':'你做得不錯的地方','✅ What you do well':'✅ 你做得不錯的地方','💪 These are real strengths. Nice work, this is a great base to build on.':'💪 這些是你真正的優點，做得很好，這是很棒的基礎。',
-'What to work on':'接下來要改進的','Unusual misses':'不尋常的失誤','Unusual miss':'不尋常的失誤','Important misses from this session that do not yet define your usual pattern.':'這次出現、但還不能代表你平常球路的重要失誤。','One shot that stands out from an otherwise stable pattern.':'這球和你這次大多數的球明顯不同。','What may explain this shot':'這球為什麼會打偏？','Good news: just one thing to focus on.':'好消息：只需要專注在一件事。','Start with the ball-flight result. The measured factors below explain why it may be happening.':'先看球實際飛成什麼樣；下面的實測因素會解釋可能原因。',
+'What should I improve?':'我應該改善什麼？','What to work on':'接下來要改進的','Unusual misses':'不尋常的失誤','Unusual miss':'不尋常的失誤','Important misses from this session that do not yet define your usual pattern.':'這次出現、但還不能代表你平常球路的重要失誤。','One shot that stands out from an otherwise stable pattern.':'這球和你這次大多數的球明顯不同。','What may explain this shot':'這球為什麼會打偏？','Good news: just one thing to focus on.':'好消息：只需要專注在一件事。','Start with the ball-flight result. The measured factors below explain why it may be happening.':'先看球實際飛成什麼樣；下面的實測因素會解釋可能原因。',
 'The numbers:':'數據：','Why it matters:':'為什麼重要：','🎯 Your goal:':'🎯 你的目標：','Let’s break it down':'一步步拆解',
 'Where your shots landed':'落點分布裡','Target line':'目標線',
 'Shaded zone':'陰影區',

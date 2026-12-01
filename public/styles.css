@@ -113,3 +113,7 @@ details.gl dt{font-weight:700;margin-top:12px}details.gl dd{margin:2px 0 0;color
 .glossary-animation{display:block;width:100%;height:auto;border-radius:10px;margin:0 0 12px}
 .glossary-animation .animation-background{fill:#f4f4f4}
 .glossary-animation .animation-labels{font-family:system-ui,sans-serif;fill:#172e40}
+
+.outcome-priority h4{margin:16px 0 8px}
+.player-focus + .player-focus{margin-top:14px}
+.player-focus p{margin:4px 0;font-size:15px}

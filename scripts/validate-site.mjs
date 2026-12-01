@@ -81,9 +81,9 @@ assert.match(summary.nodeValue, /彎曲方向或幅度.*中彈道.*一球明顯�
 const shotModel = await readFile(path.join(root, "public", "shot-model.js"), "utf8");
 
 const { default: deployedWorker } = await import("data:text/javascript;base64," + Buffer.from(worker).toString("base64"));
-const phase3aAssets = Object.fromEntries(await Promise.all(["phase3a.js", "phase3a-report.js"].map(async name =>
+const phase3Assets = Object.fromEntries(await Promise.all(["phase3a.js", "phase3b.js", "phase3a-report.js"].map(async name =>
   ["/" + name, await readFile(path.join(root, "public", name), "utf8")])));
-const servedAssets = {...phase3aAssets,"/":html,"/app.js":app,"/shot-model.js":shotModel,"/i18n.js":i18n,"/styles.css":styles};
+const servedAssets = {...phase3Assets,"/":html,"/app.js":app,"/shot-model.js":shotModel,"/i18n.js":i18n,"/styles.css":styles};
 for (const [route, expected] of Object.entries(servedAssets)) {
   const response = await deployedWorker.fetch(new Request("https://test.invalid" + route));
   assert.equal(response.status, 200, "Worker serves " + route);
@@ -130,7 +130,7 @@ assert.match(html, /id="notable-section"/);
 assert.match(styles, /#notable-section>h2\{font-size:20px\}/);
 assert.match(html, /<h2>Shots summary<\/h2>/);
 assert.match(html, /<h2>What you do well<\/h2>[\s\S]*id="strong"/);
-assert.match(html, /<h2>What to work on<\/h2>[\s\S]*id="weak"/);
+assert.match(html, /<h2>What should I improve\?<\/h2>[\s\S]*id="weak"/);
 assert.match(app, /class="card summary-card outcome-priority"/);
 assert.match(app, /class="strength-list"/);
 assert.doesNotMatch(app, /<h3>✅ What you do well<\/h3>/);
