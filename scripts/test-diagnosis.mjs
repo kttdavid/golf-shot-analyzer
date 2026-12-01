@@ -35,7 +35,7 @@ context.window.window = context.window;
 vm.createContext(context);
 vm.runInContext(i18n, context);
 vm.runInContext(shotModel, context);
-for (const filename of ["phase3a.js", "phase3a-report.js"]) {
+for (const filename of ["phase3a.js", "phase3b.js", "phase3a-report.js"]) {
   vm.runInContext(await readFile(new URL("../public/" + filename, import.meta.url), "utf8"), context);
 }
 vm.runInContext(`${app}
@@ -978,3 +978,6 @@ for(const {hand,type,keys,shapes,titles} of examinerFollowUp.starts){
  assert.match(titles[0],/data-report-en="Start closer to the target line" data-report-zh="讓球更接近目標線起飛"/,label);
 }
 console.log("Examiner follow-up regressions passed for strike efficiency and mirrored Push/Pull.");
+
+const { testPhase3b } = await import("./test-phase3b.mjs");
+testPhase3b(vm, context);

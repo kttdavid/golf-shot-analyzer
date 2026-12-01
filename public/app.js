@@ -70,6 +70,16 @@ function importCurve(raw) {
   const curveConflict = readings.some(value => Math.abs(value - readings[0]) > 1e-10);
   return { curve: readings[0] ?? null, curveSource: tracked ? 'tracked' : 'unverified', curveConflict };
 }
+function importEvidenceMetadata(raw) {
+ const unusable = ['suspect','misread','invalid','unverified','estimated','modeled','modelled','derived','calculated'];
+ const untrusted = String(raw.suspect_fields||'').split(/[;|]/).map(csvKey).map(csvField);
+ Object.entries(raw).forEach(([key,value])=>{
+  if(key.endsWith('_source')&&unusable.includes(value.toLowerCase()))untrusted.push(csvField(key.slice(0,-7)));
+ });
+ const source=String(raw.face_angle_reference||'').toLowerCase().replace(/[ -]+/g,'_');
+ const faceReference=['impact_location','local','strike_location'].includes(source)?'local':source||null;
+ return {evidenceUntrusted:[...new Set(untrusted)].filter(field=>SHOT_FIELDS.includes(field)).sort(),faceReference};
+}
 function parseCsv(text){
   const lines=String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(lines.length<2)throw new Error('The CSV needs a header row and at least one shot.');
   const mapped=csvLine(lines[0]).map(csvKey).map(csvField),rows=[];
@@ -79,7 +89,7 @@ function parseCsv(text){
       if(!raw[header])raw[header]=cells[index]??'';
     });
     const shot={club:normClub(raw.club||'')||'Unknown',shot_no:num(raw.shot_no)??n};
-    Object.assign(shot, importCurve(raw));
+    Object.assign(shot, importCurve(raw), importEvidenceMetadata(raw));
     shot.offlineSource = ['modeled', 'modelled', 'estimated', 'derived', 'calculated'].includes(
       String(raw.offline_source || '').toLowerCase()) ? 'modeled' : null;
     shot.untrusted = String(raw.suspect_fields || '').split(/[;|]/).map(csvKey).map(csvField)
@@ -120,14 +130,19 @@ $('again').onclick=()=>{files=[];csvShots=[];csvName='';render();show('p1')};
 const SHOT_FIELDS=['carry','ball_speed','club_speed','smash','launch_dir','spin_axis','d_plane_tilt','offline','apex','landing_angle','face_angle','path','f2p','swing_dir','aoa','dyn_loft','swing_plane','swing_radius','low_point','spin_loft','impact_offset','impact_height','spin','launch'];
 function applySelectedClub(shots){return unknownClub(club)?shots.map(s=>({...s})):shots.map(s=>({...s,club}))}
 function prepareShots(rows){
- const shots=applySelectedClub(rows),seen=new Set(),kept=[];
+ const shots=applySelectedClub(rows),seen=new Map(),kept=[];
  for(const shot of shots){
   fixHand(shot);
   const values=SHOT_FIELDS.map(field=>shot[field]);
   if(values.filter(value=>value!=null).length>=4){
    const signature=JSON.stringify([shot.club,...values,shot.curve,shot.curveSource,shot.curveConflict,shot.offlineSource,shot.untrusted]);
-   if(seen.has(signature))continue;
-   seen.add(signature);
+   if(seen.has(signature)){
+    const original=seen.get(signature);
+    original.evidenceUntrusted=[...new Set([...(original.evidenceUntrusted||[]),...(shot.evidenceUntrusted||[])])].sort();
+    if((original.faceReference??null)!==(shot.faceReference??null))original.faceReference='conflicting';
+    continue;
+   }
+   seen.set(signature,shot);
   }
   kept.push(shot);
  }
@@ -2010,7 +2025,10 @@ function phase3aDecision(){
   goalMatchRate:GOAL_MATCH_RATE,evaluateConsistency,
   intent:{shape:mode==='specific'?shape:null,height:mode==='specific'?({low:'low',mid:'medium',high:'high'}[traj]??null):null},
  };
- const inputs=CALC.map(official=>{
+ return window.Phase3A.evaluate(outcomeInputs(),settings);
+}
+function outcomeInputs(){
+ return CALC.map(official=>{
   const shots=clubShots(official.club);
   const speed=official.diagnosticSpeed.mean;
   const rows=shots.map((shot,index)=>{
@@ -2023,7 +2041,11 @@ function phase3aDecision(){
   });
   return {club:official.club,official,rows};
  });
- return window.Phase3A.evaluate(inputs,settings);
+}
+function phase3bEvidence(decision){
+ return window.Phase3B.evaluate(decision,outcomeInputs().map(({official,rows})=>({
+  club:official.club,clubClass:cat(official.club),wedge:radCat(official.club)==='wedge',rows,
+ })));
 }
 function phase3aSteps(){
  return [['Evaluating your ball flight','Direction, shape and distance'],
@@ -2031,7 +2053,7 @@ function phase3aSteps(){
   ['Checking what repeats','One-sided misses, two-sided misses and shot-to-shot changes']];
 }
 function drawPhase3A(decision,duplicates=0){
- const model=window.Phase3AReport.buildReport(decision,hand);
+ const model=window.Phase3AReport.buildReport(decision,hand,phase3bEvidence(decision));
  const paired=copy=>reportCopyHtml(copy.en,copy.zh);
  const list=items=>items.length?'<ul>'+items.map(item=>'<li>'+paired(item)+'</li>').join('')+'</ul>':'';
  const multi=model.clubs.length>1;
@@ -2046,7 +2068,8 @@ function drawPhase3A(decision,duplicates=0){
  $('weak').innerHTML=model.cards.length?model.cards.map(card=>
   '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
   +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
-  +list(card.supporting)+'<p class="notable-note">'+paired(card.impact)+'</p></div>').join('')
+  +list(card.supporting)+'<p class="notable-note">'+paired(card.impact)+'</p>'
+  +list(card.impactDetails)+'</div>').join('')
   :'<div class="card summary-card"><h3>'+paired({en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
  const unusual=model.clubs.flatMap(group=>group.isolated);
  $('notable-section').classList.toggle('hide',!unusual.length);

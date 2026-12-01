@@ -13,12 +13,13 @@ execFileSync(process.execPath, [path.join(root, "scripts", "test-diagnosis.mjs")
   stdio: "inherit",
 });
 
-const [html, styles, i18n, shotModel, phase3a, phase3aReport, app, glossaryImage, csv, hosting] = await Promise.all([
+const [html, styles, i18n, shotModel, phase3a, phase3b, phase3aReport, app, glossaryImage, csv, hosting] = await Promise.all([
   readFile(path.join(root, "public", "index.html"), "utf8"),
   readFile(path.join(root, "public", "styles.css"), "utf8"),
   readFile(path.join(root, "public", "i18n.js"), "utf8"),
   readFile(path.join(root, "public", "shot-model.js"), "utf8"),
   readFile(path.join(root, "public", "phase3a.js"), "utf8"),
+  readFile(path.join(root, "public", "phase3b.js"), "utf8"),
   readFile(path.join(root, "public", "phase3a-report.js"), "utf8"),
   readFile(path.join(root, "public", "app.js"), "utf8"),
   readFile(path.join(root, "public", "gear-effect.jpg")),
@@ -31,6 +32,7 @@ const STYLES = ${JSON.stringify(styles)};
 const I18N = ${JSON.stringify(i18n)};
 const SHOT_MODEL = ${JSON.stringify(shotModel)};
 const PHASE3A = ${JSON.stringify(phase3a)};
+const PHASE3B = ${JSON.stringify(phase3b)};
 const PHASE3A_REPORT = ${JSON.stringify(phase3aReport)};
 const APP = ${JSON.stringify(app)};
 const GLOSSARY_IMAGE_BASE64 = ${JSON.stringify(glossaryImage.toString("base64"))};
@@ -67,6 +69,7 @@ export default {
       "/i18n.js": [I18N, "text/javascript; charset=utf-8"],
       "/shot-model.js": [SHOT_MODEL, "text/javascript; charset=utf-8"],
       "/phase3a.js": [PHASE3A, "text/javascript; charset=utf-8"],
+      "/phase3b.js": [PHASE3B, "text/javascript; charset=utf-8"],
       "/phase3a-report.js": [PHASE3A_REPORT, "text/javascript; charset=utf-8"],
       "/app.js": [APP, "text/javascript; charset=utf-8"],
     };

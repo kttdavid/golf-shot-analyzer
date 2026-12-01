@@ -152,12 +152,65 @@
       + value.zh + '，上限 ' + (range ? '' : '±') + tolerance.zh + '。');
   }
 
-  function buildReport(decision, hand) {
+  const impactLabels = {
+    ...labels,
+    contact: pair('Centeredness of contact', '擊球點接近桿面中心的程度'),
+    low_point: pair('Low point distance', '最低點距離'),
+    swing_dir: labels.swing_direction,
+    aoa: labels.aoa,
+    dyn_loft: labels.dyn_loft,
+    launch: pair('Launch angle', '起飛仰角'),
+    spin_axis: pair('Spin axis', '旋轉軸'),
+    launch_dir: labels.launch_dir,
+  };
+  const mirroredImpact = new Set(['face_angle', 'path', 'swing_dir', 'launch_dir', 'spin_axis', 'offline']);
+  function linkedReadings(comparisons, hand) {
+    const example = comparisons[0];
+    const reading = example.readings.map(({ field, affected, baseline }) => {
+      const shown = value => measurement(mirroredImpact.has(field) ? physical(value, hand) : value, field);
+      const label = impactLabels[field], from = shown(baseline), to = shown(affected);
+      return pair(label.en + ' ' + from.en + ' → ' + to.en, label.zh + ' ' + from.zh + ' → ' + to.zh);
+    });
+    const readings = join(reading, ', ', '、');
+    return pair('Comparison shot ' + example.baselineShot + ' → affected shot ' + example.affectedShot + ' · ' + readings.en + '.',
+      '對照第 ' + example.baselineShot + ' 球 → 受影響的第 ' + example.affectedShot + ' 球 · ' + readings.zh + '。');
+  }
+
+  function impactCopy(result, hand) {
+    const primary = result?.primary;
+    const factor = primary ? impactLabels[primary.factor] : pair('Not Determined', '尚未確定');
+    const lines = [];
+    if (primary) {
+      const n = primary.isolated.length;
+      lines.push(join([pair(n + ' independent measured comparisons support this factor.',
+        '有 ' + n + ' 組獨立量測對照支持這項因素。'), linkedReadings(primary.isolated, hand)]));
+      if (primary.factor === 'contact') {
+        const speed = primary.isolated[0].controls.find(item => item.field === 'club_speed');
+        const reading = measurement(speed.value, speed.field);
+        lines.push(pair('Club speed was ' + reading.en + ' on both shots in this comparison.',
+          '這組對照的兩球桿頭速度均為 ' + reading.zh + '。'));
+      }
+    }
+    if (result?.potential.length) {
+      const alternatives = join(result.potential.map(key => impactLabels[key]), ', ', '、');
+      lines.push(pair('Potential factors, unverified: ' + alternatives.en + '.', '尚未驗證的可能因素：' + alternatives.zh + '。'));
+    }
+    for (const item of result?.geometry ?? []) {
+      const label = impactLabels[item.field];
+      const level = item.level === 'A' ? pair('Level A · repeated observation', 'A 級 · 重複觀察')
+        : pair('Level B · preliminary single-shot clue', 'B 級 · 單球初步線索');
+      lines.push(join([pair(label.en + ' (' + level.en + ').', label.zh + '（' + level.zh + '）。'),
+        linkedReadings(item.comparisons, hand)]));
+    }
+    return { impact: pair('Primary Impact Factor: ' + factor.en, '主要影響因素：' + factor.zh), impactDetails: lines };
+  }
+
+  function buildReport(decision, hand, impactEvidence = {}) {
     const selected = new Set(decision.priorities.flatMap(item => [item.id, ...item.supporting]));
     const cards = decision.priorities.map(item => ({
       id: item.id, club: item.club, title: title(item, hand), evidence: evidence(item, hand),
       supporting: decision.observations.filter(other => item.supporting.includes(other.id)).map(other => evidence(other, hand)),
-      impact: pair('Primary Impact Factor: Not Determined', '主要影響因素：尚未確定'),
+      ...impactCopy(impactEvidence[item.id], hand),
     }));
     const clubs = decision.clubs.map(group => {
       const { landingAccuracy, goalMatch, heightGoal, pattern, ballFlightConsistency, consistency } = group.assessments;
