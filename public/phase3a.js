@@ -306,15 +306,15 @@
         && atLeast(Math.abs(bend.value), V1.bendFraction * row.carry, row.carry);
     };
 
-    const add = (dimension, details, { band, explicitGoal = false, shotIds, count } = {}) => {
+    const add = (dimension, details, { band, explicitGoal = false, shotIds, count, allowPriority = true } = {}) => {
       const misses = details.misses ?? [];
       const evidenceIds = shotIds ?? ids(misses);
-      const observation = { id: club + ':' + dimension, club, dimension, details, explicitGoal,
-        band: band ?? (misses.some(entry => entry.band === 'SEVERE') ? 'SEVERE' : 'MEANINGFUL'),
+      const observedBand = band ?? (misses.some(entry => entry.band === 'SEVERE') ? 'SEVERE'
+        : misses.length ? 'MEANINGFUL' : null);
+      observations.push({ id: club + ':' + dimension, club, dimension, details, explicitGoal,
+        band: observedBand,
         shotIds: evidenceIds, count: count ?? evidenceIds.length, eligible: details.eligible,
-        characteristic: details.characteristic ?? null, eligibleForPriority: true };
-      observations.push(observation);
-      return observation;
+        characteristic: details.characteristic ?? null, eligibleForPriority: allowPriority && observedBand !== null });
     };
     const assessCarry = (row, reference) => distanceReading(row, reference, intent.carryTarget);
     const carry = diagnostic(rows, 'carry', assessCarry, stableFor('carry', carryOptions), minimum);
@@ -374,7 +374,7 @@
           row.pattern.startSide === row.pattern.curveSide || row.pattern.curveSide === 0 ? row.pattern.startSide : row.pattern.curveSide]));
         add('shape', { ...goalMatch, eligible: shapeRows.length, matched: matches.length, directions,
           characteristic: findings.some(finding => finding.dimension === 'shape' && finding.type === 'PATTERN_PROBLEM') ? 'REPEATED_PATTERN' : null },
-        { explicitGoal: true, shotIds: ids(misses) });
+        { explicitGoal: true, band: 'MEANINGFUL', shotIds: ids(misses) });
       }
     }
 
@@ -385,16 +385,19 @@
     if (height?.misses.length || heightGoal.status === 'mismatch') {
       const details = height ?? { eligible: heightRows.length, misses: [], baselineIds: [], reference: null };
       if (findings.some(finding => finding.dimension === 'height' && finding.type === 'PATTERN_PROBLEM')) details.characteristic = 'REPEATED_PATTERN';
-      const observation = add('height', { ...details, goal: heightGoal }, { explicitGoal: !!heightTarget,
-        shotIds: heightGoal.status === 'mismatch' ? ids(heightRows.filter(row => row.heightClass !== heightTarget)) : undefined });
-      if (!heightTarget) observation.eligibleForPriority = false;
+      const categoricalOnly = !details.misses.length;
+      add('height', { ...details, goal: heightGoal }, {
+        explicitGoal: !!heightTarget,
+        allowPriority: !!heightTarget,
+        shotIds: categoricalOnly ? ids(heightRows.filter(row => row.heightClass !== heightTarget)) : undefined,
+      });
     }
 
     const conflicts = rows.filter(row => row.curveConflict || row.untrusted?.some(
       field => ['carry', 'offline', 'launch_dir', 'spin_axis', 'apex', 'curve'].includes(field)));
     if (flight.status === 'MEANINGFUL_VARIATION') {
       const [first, second] = flight.evidence.wings;
-      add('repeatability', flight, { shotIds: [...new Set([...ids(first), ...ids(second)])].sort(compareText),
+      add('repeatability', flight, { band: 'MEANINGFUL', shotIds: [...new Set([...ids(first), ...ids(second)])].sort(compareText),
         count: Math.min(first.length, second.length) });
     }
     return { club, scope, assessments, findings: findings.map(finding => ({ ...finding, scope })),

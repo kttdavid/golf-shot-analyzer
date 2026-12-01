@@ -47,6 +47,13 @@
     const { dimension, characteristic, details } = item;
     if (dimension === 'carry') {
       if (characteristic === 'REPEATED_PATTERN') return pair('Meet your carry target more often', '提高飛行距離目標的達成率');
+      const onlyShort = details.sides.length === 1 && details.sides[0] < 0;
+      if (onlyShort && characteristic === 'ISOLATED' && item.band === 'SEVERE') {
+        return pair('Reduce occasional severe short carries', '減少偶爾出現的飛行距離嚴重不足');
+      }
+      if (onlyShort && characteristic === 'INTERMITTENT') {
+        return pair('Reduce intermittent short carries', '減少間歇性的飛行距離不足');
+      }
       return pair('Make carry distance more repeatable', '提高飛行距離的穩定度');
     }
     if (dimension === 'repeatability') return pair('Improve ball-flight repeatability', '提高球路重現性');

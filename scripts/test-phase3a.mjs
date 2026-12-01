@@ -98,6 +98,19 @@ export async function testPhase3a(vm, context) {
   const nineStable = run(checkCases[0][1]);
   assert.equal(observation(nineStable, "carry").band, "SEVERE");
   assert.match(nineStable.report.cards[0].evidence.en, /9 shots formed a stable comparison group/);
+  const carryTitle = (result, en, zh) => {
+    assert.deepEqual(result.report.cards.find(card => card.id.endsWith(":carry"))?.title, { en, zh });
+    assert.ok(result.rendered.priorities.includes(en));
+    assert.ok(result.rendered.priorities.includes(zh));
+  };
+  carryTitle(nineStable, "Reduce occasional severe short carries", "減少偶爾出現的飛行距離嚴重不足");
+  for (const result of [run(checkCases[1][1]), case12]) {
+    carryTitle(result, "Reduce intermittent short carries", "減少間歇性的飛行距離不足");
+  }
+  for (const rows of [checkCases[3][1], checkCases[4][1], change(base(), 10, { carry: [286] }),
+    change(base(), 9, { carry: [216, 283] })]) {
+    carryTitle(run(rows), "Make carry distance more repeatable", "提高飛行距離的穩定度");
+  }
 
   const scatter = (starts, spikes = false) => all(base(), {
     carry: [246, 247, 248, 249, 250, 251, 252, 253, 254, 255],
@@ -199,10 +212,35 @@ export async function testPhase3a(vm, context) {
     carry: [159, 160, 161, 158, 162, 159, 160, 161, 159, 161],
     height_ft: [89, 90, 88, 91, 90, 89, 90, 88, 90, 60],
   });
+  // Distinct ball-speed readings keep all ten shots distinct at the same apex.
+  const nearHeight = iron.map((row, i) => ({ ...row, height_ft: 74.9, ball_speed: 111 + i / 10 }));
+  const nearHeightResult = run(nearHeight, { heightName: "mid" });
+  assert.equal(assess(nearHeightResult).heightGoal.status, "mismatch");
+  assert.equal(assess(nearHeightResult).consistency.apex.status, "PASS");
+  assert.equal(formal(nearHeightResult, "height").shotIds.length, 10);
+  assert.equal(observation(nearHeightResult, "height").band, null);
+  assert.equal(observation(nearHeightResult, "height").eligibleForPriority, false);
+  assert.deepEqual(priorities(nearHeightResult), []);
+  assert.match(nearHeightResult.rendered.assessments, /medium height goal not met \(0\/10\)/);
+  assert.match(nearHeightResult.rendered.assessments, /中彈道目標未達成（0\/10）/);
+
+  const twoSevere = change(nearHeight, 8, { carry: [130], offline: [1, 24], launch_direction: [.2, 8] });
+  const nearHeightCompetition = run(twoSevere, { heightName: "mid" });
+  assert.deepEqual(priorities(nearHeightCompetition), ["carry", "landing"]);
+  assert.ok(nearHeightCompetition.decision.priorities.every(item => item.band === "SEVERE"));
+
+  const meaningfulHeight = change(twoSevere, 10, { height_ft: [67.5] });
+  const meaningfulHeightCompetition = run(meaningfulHeight, { heightName: "mid" });
+  assert.equal(assess(meaningfulHeightCompetition).heightGoal.status, "mismatch");
+  assert.equal(observation(meaningfulHeightCompetition, "height").band, "MEANINGFUL");
+  assert.equal(observation(meaningfulHeightCompetition, "height").count, 1);
+  assert.deepEqual(priorities(meaningfulHeightCompetition), ["carry", "height"]);
+
   for (const [apex, expected] of [[67.501, undefined], [67.5, "MEANINGFUL"], [67.499, "MEANINGFUL"],
     [60.001, "MEANINGFUL"], [60, "SEVERE"], [59.999, "SEVERE"]]) {
     const result = run(change(iron, 10, { height_ft: [apex] }), { heightName: "mid" });
     assert.equal(observation(result, "height")?.band, expected, "height " + apex);
+    assert.deepEqual(priorities(result), expected ? ["height"] : [], "height priority " + apex);
     assert.equal(assess(result).consistency.apex.method, "TOTAL_RANGE");
     assert.equal(assess(result).consistency.apex.tolerance, 12);
     assert.equal(assess(result).heightGoal.status, "match");
