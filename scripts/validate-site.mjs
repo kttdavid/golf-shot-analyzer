@@ -81,6 +81,10 @@ assert.match(summary.nodeValue, /彎曲方向或幅度.*中彈道.*一球明顯�
 const shotModel = await readFile(path.join(root, "public", "shot-model.js"), "utf8");
 
 const { default: deployedWorker } = await import("data:text/javascript;base64," + Buffer.from(worker).toString("base64"));
+for (const route of ["/api/ai-analysis", "/ai-preview.js", "/ai-payload.js", "/ai-preview.css"]) {
+  const response = await deployedWorker.fetch(new Request("https://test.invalid" + route));
+  assert.equal(response.status, 404, "Local-only preview route is excluded from the production artifact");
+}
 const phase3Assets = Object.fromEntries(await Promise.all(["phase3a.js", "phase3b.js", "phase3a-report.js"].map(async name =>
   ["/" + name, await readFile(path.join(root, "public", name), "utf8")])));
 const servedAssets = {...phase3Assets,"/":html,"/app.js":app,"/shot-model.js":shotModel,"/i18n.js":i18n,"/styles.css":styles};

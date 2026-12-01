@@ -18,22 +18,59 @@ const contentTypes = {
   ".js": "text/javascript; charset=utf-8",
 };
 
-http.createServer((request, response) => {
-  const pathname = new URL(request.url, `http://${request.headers.host || "localhost"}`).pathname;
-  const relativePath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-  const filePath = path.resolve(publicRoot, relativePath);
+const aiEnabled = args.includes("--ai");
+const previewAssets = {
+  "/ai-payload.js": "payload.js",
+  "/ai-preview.js": "preview.js",
+  "/ai-preview.css": "preview.css",
+};
 
-  if (!filePath.startsWith(`${publicRoot}${path.sep}`)) {
-    response.writeHead(403).end("Forbidden");
-    return;
+async function start() {
+  if (aiEnabled && host !== "127.0.0.1" && host !== "localhost") {
+    throw new Error("The AI preview must bind to a loopback address.");
   }
-
-  fs.readFile(filePath, (error, content) => {
-    if (error) {
-      response.writeHead(error.code === "ENOENT" ? 404 : 500).end("Not found");
+  const analysis = aiEnabled ? (await import("./prototype/ai-analysis.mjs")).createAnalysisEndpoint() : null;
+  http.createServer((request, response) => {
+    const pathname = new URL(request.url, "http://localhost").pathname;
+    if (analysis && pathname === "/api/ai-analysis") {
+      void analysis(request, response);
       return;
     }
-    response.setHeader("content-type", contentTypes[path.extname(filePath)] || "application/octet-stream");
-    response.end(content);
-  });
-}).listen(port, host, () => console.log(`http://${host}:${port}`));
+    if (aiEnabled && Object.hasOwn(previewAssets, pathname)) {
+      const filename = previewAssets[pathname];
+      fs.readFile(path.join(__dirname, "prototype", filename), (error, content) => {
+        if (error) return response.writeHead(500).end("Preview asset unavailable");
+        response.setHeader("content-type", contentTypes[path.extname(filename)]);
+        response.end(content);
+      });
+      return;
+    }
+    const relativePath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+    const filePath = path.resolve(publicRoot, relativePath);
+
+    if (!filePath.startsWith(`${publicRoot}${path.sep}`)) {
+      response.writeHead(403).end("Forbidden");
+      return;
+    }
+
+    fs.readFile(filePath, (error, content) => {
+      if (error) {
+        response.writeHead(error.code === "ENOENT" ? 404 : 500).end("Not found");
+        return;
+      }
+      response.setHeader("content-type", contentTypes[path.extname(filePath)] || "application/octet-stream");
+      if (aiEnabled && relativePath === "index.html") {
+        response.end(content.toString("utf8")
+          .replace("</head>", '<link rel="stylesheet" href="/ai-preview.css">\n</head>')
+          .replace("</body>", '<script src="/ai-payload.js"></script><script src="/ai-preview.js"></script>\n</body>'));
+      } else {
+        response.end(content);
+      }
+    });
+  }).listen(port, host, () => console.log(`http://${host}:${port}`));
+}
+
+start().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

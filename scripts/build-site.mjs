@@ -12,6 +12,10 @@ execFileSync(process.execPath, [path.join(root, "scripts", "test-diagnosis.mjs")
   cwd: root,
   stdio: "inherit",
 });
+execFileSync(process.execPath, ["--test", path.join(root, "scripts", "test-ai-analysis.mjs")], {
+  cwd: root,
+  stdio: "inherit",
+});
 
 const [html, styles, i18n, shotModel, phase3a, phase3b, phase3aReport, app, glossaryImage, csv, hosting] = await Promise.all([
   readFile(path.join(root, "public", "index.html"), "utf8"),

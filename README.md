@@ -5,7 +5,9 @@ A bilingual, deterministic golf-shot analyzer for launch-monitor CSV files. It c
 ## Commands
 
 ```bash
+npm ci            # install the OpenAI SDK and schema validator
 npm run dev       # local static server at http://127.0.0.1:3000
+npm run dev:ai    # opt-in local AI analysis preview
 npm test          # diagnosis and regression tests
 npm run build     # run report regressions, then create the Sites deployment artifact
 npm run validate  # validate the built artifact
@@ -25,7 +27,28 @@ npm run check     # run all checks in order
 | `scripts/build-site.mjs` | Reproducible Sites artifact builder |
 | `scripts/validate-site.mjs` | Deployment artifact checks |
 
-The report is generated locally from explicit rules. There is no model call, API key, image upload or hidden backend.
+The original report runs locally from explicit rules. The optional AI preview has a separate local Node endpoint.
+
+## Local AI analysis preview
+
+Use Node 22 or newer and an OpenAI API key with access to a Responses API model that supports Structured Outputs. In Bash, enter the key at the hidden prompt and start the preview in the same terminal.
+
+```bash
+npm ci
+read -r -s -p 'OpenAI API key: ' OPENAI_API_KEY
+printf '\n'
+export OPENAI_API_KEY
+export OPENAI_MODEL=gpt-4.1-mini
+npm run dev:ai
+```
+
+Open `http://127.0.0.1:3000`. Analyze a CSV to see the original report and the preview beside it. Choose the measurement source if known, then select **Send to OpenAI and analyze**. Use `npm run dev:ai -- --port 3001` if the default port is busy. `OPENAI_MODEL` defaults to `gpt-4.1-mini`. The key is read only by the local process.
+
+Selecting Send shares allowlisted, anonymized shot readings, benchmark results, and selected settings with the external OpenAI API. The payload uses session-local shot numbers and generic club categories. It excludes names, file names, raw CSVs, and original shot identifiers. The request sets `store: false`. Review applicable API data controls before using real student measurements.
+
+The loopback JSON endpoint `POST /api/ai-analysis` limits the number of groups, shots, and bytes. The model selects from existing priorities and a validated evidence catalog. The app renders the referenced readings and evidence levels in English and Traditional Chinese. Unsupported factor references fall back to the ball-flight focus. Suspect readings, uncertain or calculated spin-axis provenance, and provisional evidence limit the claims the preview can make. This approach constrains the variety of coaching wording and leaves scientific attribution with the existing evidence gates.
+
+The regular `npm run dev` server and the static Sites build exclude the preview endpoint and interface. Tests use a mocked SDK transport and need no API key. The preview is for local review.
 
 ## Glossary animations
 

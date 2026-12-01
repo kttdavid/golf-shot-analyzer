@@ -5,12 +5,17 @@
   "description": "Deterministic launch-monitor CSV analysis in English and Traditional Chinese",
   "scripts": {
     "dev": "node dev.js",
-    "test": "node scripts/test-diagnosis.mjs",
+    "test": "node scripts/test-diagnosis.mjs && node --test scripts/test-ai-analysis.mjs",
     "build": "node scripts/build-site.mjs",
     "validate": "node scripts/validate-site.mjs",
-    "check": "npm run build && npm run validate"
+    "check": "npm run build && npm run validate",
+    "dev:ai": "node dev.js --ai"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "openai": "^7.66.0",
+    "zod": "^4.6.7"
   }
 }
