@@ -26,6 +26,26 @@ class AnalysisError extends Error {
   }
 }
 
+function providerError(error, stage) {
+  const status = error?.status;
+  let reasons = [];
+  try {
+    const details = JSON.parse(error.message)?.error?.details;
+    if (Array.isArray(details)) reasons = details.map(item => item?.reason);
+  } catch {
+    // SDK or transport errors do not always carry a Google error envelope.
+  }
+  const code = reasons.includes("API_KEY_INVALID") || reasons.includes("API_KEY_EXPIRED") || status === 401
+    ? "gemini_key_rejected"
+    : status === 403 ? "gemini_access_denied"
+    : status === 404 ? "model_unavailable"
+    : status === 400 ? (stage === "generation" ? "gemini_request_rejected" : "gemini_model_check_rejected")
+    : status === 429 ? "ai_busy" : "ai_unavailable";
+  // Keep provider text, credentials and shot data out of application logs.
+  console.warn("Gemini request failed", { stage, status: Number.isInteger(status) ? status : null, code });
+  return new AnalysisError(code === "ai_unavailable" ? 502 : 503, code);
+}
+
 export async function analyzeSession(input, { client, model, signal }) {
   const parsed = sessionSchema.safeParse(input);
   if (!parsed.success) throw new AnalysisError(400, "invalid_session");
@@ -43,9 +63,8 @@ export async function analyzeSession(input, { client, model, signal }) {
       },
     });
   } catch (error) {
-    if (error.status === 429) throw new AnalysisError(503, "ai_busy");
-    if ([400, 401, 403, 404].includes(error.status)) throw new AnalysisError(503, "model_unavailable");
-    throw new AnalysisError(502, "ai_unavailable");
+    if (signal?.aborted) throw error;
+    throw providerError(error, "generation");
   }
   if (response.candidates?.[0]?.finishReason !== "STOP" || !response.text) {
     throw new AnalysisError(502, "invalid_model_report");
@@ -134,9 +153,8 @@ export function createAnalysisEndpoint({ timeoutMs = 30000 } = {}) {
         try {
           info = await api.models.get({ model, config: { abortSignal: signal } });
         } catch (error) {
-          if (error.status === 429) throw new AnalysisError(503, "ai_busy");
-          if ([400, 401, 403, 404].includes(error.status)) throw new AnalysisError(503, "model_unavailable");
-          throw new AnalysisError(502, "ai_unavailable");
+          if (signal.aborted) throw error;
+          throw providerError(error, "model_lookup");
         }
         if (!info.supportedActions?.includes("generateContent")) throw new AnalysisError(503, "model_unavailable");
         checkedModel = { key, model, until: Date.now() + MODEL_CACHE_MS };

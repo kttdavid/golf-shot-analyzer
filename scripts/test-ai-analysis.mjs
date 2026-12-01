@@ -318,3 +318,19 @@ test("unavailable model and provider timeout return no coaching report", async t
   assert.deepEqual(await expired.json(), { error: "analysis_timeout" });
   assert.equal(generated, true);
 });
+
+test("Gemini distinguishes invalid keys from rejected generation requests", async t => {
+  let mode = "invalid-key";
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    const request = input instanceof Request ? input : new Request(input, options);
+    if (request.method === "GET" && mode === "bad-request") {
+      return Response.json({ name: "models/gemini-3.1-flash-lite", supportedGenerationMethods: ["generateContent"] });
+    }
+    return Response.json({ error: { code: 400, details: mode === "invalid-key" ? [{ reason: "API_KEY_INVALID" }] : [] } }, { status: 400 });
+  });
+  const endpoint = createAnalysisEndpoint();
+  const env = { GEMINI_API_KEY: "mock-key" };
+  assert.deepEqual(await (await endpoint(post(), env)).json(), { error: "gemini_key_rejected" });
+  mode = "bad-request";
+  assert.deepEqual(await (await endpoint(post(), env)).json(), { error: "gemini_request_rejected" });
+});
