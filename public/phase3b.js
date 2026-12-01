@@ -19,11 +19,10 @@
   const trusted = (row, field) => Number.isFinite(row[field]) && !row.untrusted?.includes(field)
     && !row.evidenceUntrusted?.includes(field);
   const valid = (row, field) => trusted(row, field)
-    && (!['club_speed', 'ball_speed', 'swing_radius', 'carry', 'apex'].includes(field) || row[field] > 0)
+    && (!['club_speed', 'ball_speed', 'swing_radius', 'carry', 'apex', 'spin'].includes(field) || row[field] > 0)
     && (!['aoa', 'swing_plane', 'dyn_loft', 'launch'].includes(field) || Math.abs(row[field]) <= 90)
     && (field !== 'swing_plane' || row[field] > 0);
   const pairHas = (a, b, fields) => fields.every(field => valid(a, field) && valid(b, field));
-  const equal = (a, b, fields) => pairHas(a, b, fields) && fields.every(field => a[field] === b[field]);
   const delta = (a, b, field) => pairHas(a, b, [field]) ? a[field] - b[field] : 0;
   const radial = row => Math.hypot(row.impact_offset, row.impact_height);
   const twoCoordinates = FACTORS.contact;
@@ -47,7 +46,18 @@
     return { affected, baseline };
   }
 
-  function outcome(a, b, priority, miss, flightLimits) {
+  function flightRoute(row, context) {
+    if (!valid(row, 'carry') || !valid(row, 'launch_dir') || Math.abs(row.launch_dir) >= 90) return null;
+    const start = row.carry * Math.tan(row.launch_dir * Math.PI / 180);
+    if (!Number.isFinite(start)) return null;
+    const route = context.lateralEvidence?.(row);
+    const useProxy = route?.method === 'BEND_PROXY' && valid(row, 'offline');
+    const useTracked = route?.method === 'DIRECT_CURVE' && !row.evidenceUntrusted?.includes('curve');
+    return { start, angle: row.launch_dir, bend: useProxy || useTracked ? route.value : null,
+      method: useProxy || useTracked ? route.method : null, landing: valid(row, 'offline') ? row.offline : null };
+  }
+
+  function outcome(a, b, priority, miss, context) {
     const { dimension } = priority;
     const field = { carry: 'carry', height: 'apex', landing: 'offline', start: 'launch_dir', curve: 'spin_axis' }[dimension];
     if (!field) {
@@ -55,91 +65,158 @@
       if (dimension === 'shape') {
         if (a.pattern?.startSide !== b.pattern?.startSide) channels.push('launch_dir');
         if (a.pattern?.curveSide !== b.pattern?.curveSide) channels.push('spin_axis');
-      } else if (dimension === 'repeatability' && flightLimits) {
+      } else if (dimension === 'repeatability' && context.flightLimits) {
         const { launchGap, spinGap } = priority.details.evidence;
-        if (launchGap >= flightLimits.launchSeparation) channels.push('launch_dir');
-        if (spinGap >= flightLimits.spinSeparation) channels.push('spin_axis');
+        if (launchGap >= context.flightLimits.launchSeparation) channels.push('launch_dir');
+        if (spinGap >= context.flightLimits.spinSeparation) channels.push('spin_axis');
       }
       return channels.filter(key => delta(a, b, key));
     }
     if (field === 'offline' && [a, b].some(row => row.offlineSource === 'modeled')) return [];
     const difference = delta(a, b, field);
     if (!difference || (miss && !sameDirection(difference, miss.side))) return [];
-    if (dimension === 'landing') {
-      return ['launch_dir', 'spin_axis'].filter(key => sameDirection(delta(a, b, key), difference));
-    }
-    return [field];
+    if (dimension !== 'landing') return [field];
+    const launch = sameDirection(delta(a, b, 'launch_dir'), difference);
+    const first = flightRoute(a, context), second = flightRoute(b, context);
+    const routeDifference = first?.method && first.method === second?.method ? first.bend - second.bend : null;
+    const spin = sameDirection(delta(a, b, 'spin_axis'), difference);
+    return [
+      ...(launch ? ['launch_dir'] : []),
+      ...(spin && (routeDifference == null || sameDirection(difference, routeDifference)) ? ['spin_axis'] : []),
+      ...(routeDifference != null && sameDirection(difference, routeDifference) ? ['route'] : []),
+    ];
+  }
+
+  const halfStep = (row, field) => (row.evidenceSteps?.[field] ?? 0) / 2;
+  function exceeds(value, bound) {
+    return value - bound > Number.EPSILON * Math.max(Math.abs(value), Math.abs(bound), 1);
   }
 
   function facePathCompatible(row) {
     if (row.evidenceUntrusted?.includes('f2p')) return false;
     if (!valid(row, 'f2p') || !valid(row, 'face_angle') || !valid(row, 'path')) return true;
-    return !opposite(row.f2p, row.face_angle - row.path);
+    const expected = row.face_angle - row.path;
+    const fields = ['f2p', 'face_angle', 'path'];
+    if (!fields.every(field => row.evidenceSteps?.[field])) return !opposite(row.f2p, expected);
+    return !exceeds(Math.abs(row.f2p - expected), fields.reduce((sum, field) => sum + halfStep(row, field), 0));
   }
 
-  function directionalResponse(factor, a, b, channels, context) {
+  function directionalResponse(factor, a, b, channels, context, changed) {
+    const first = flightRoute(a, context), second = flightRoute(b, context);
+    const routeDelta = first?.method && first.method === second?.method ? first.bend - second.bend : null;
+    const spin = channels.includes('spin_axis') ? delta(a, b, 'spin_axis') : 0;
+    // Route evidence can supply direction when Spin Axis is unavailable. A measured
+    // Spin Axis that is steady or points elsewhere retains priority over the estimate.
+    const bend = channels.includes('route') && !pairHas(a, b, ['spin_axis']) ? routeDelta : null;
+    const launch = channels.includes('launch_dir') ? delta(a, b, 'launch_dir') : 0;
     if (factor === 'contact') {
-      if (!wood(context.clubClass) || !pairHas(a, b, twoCoordinates)) return [];
+      if (!wood(context.clubClass) || !changed.includes('impact_offset') || !pairHas(a, b, twoCoordinates)) return [];
       const shift = delta(a, b, 'impact_offset');
-      return channels.includes('spin_axis') && opposite(shift, delta(a, b, 'spin_axis')) ? ['spin_axis'] : [];
+      if (opposite(shift, spin) || (!spin && bend != null && opposite(shift, bend))) {
+        return spin ? ['spin_axis'] : ['route'];
+      }
+      // Bulge can affect the start compared with a documented face-center reference.
+      if (a.faceReference === 'center' && b.faceReference === 'center' && sameDirection(shift, launch)) return ['launch_dir'];
+      return [];
     }
-    if (factor !== 'face_angle' && factor !== 'path') return [];
+    if ((factor !== 'face_angle' && factor !== 'path') || a.faceReference !== b.faceReference) return [];
     const responses = [];
-    // Wedge start requires additional lie context. Use paired curvature if available.
-    if (factor === 'face_angle' && context.clubClass && !context.wedge && channels.includes('launch_dir')
-      && sameDirection(delta(a, b, 'face_angle'), delta(a, b, 'launch_dir'))) responses.push('launch_dir');
-    if (channels.includes('spin_axis') && pairHas(a, b, ['face_angle', 'path'])
+    if (factor === 'face_angle' && context.clubClass && !context.wedge
+      && a.faceReference !== 'center' && b.faceReference !== 'center'
+      && sameDirection(delta(a, b, factor), launch)) responses.push('launch_dir');
+    if ((spin || bend) && pairHas(a, b, ['face_angle', 'path'])
+      && a.faceReference !== 'center' && b.faceReference !== 'center'
       && facePathCompatible(a) && facePathCompatible(b)) {
       const faceToPathChange = delta(a, b, 'face_angle') - delta(a, b, 'path');
       const contribution = delta(a, b, factor) * (factor === 'path' ? -1 : 1);
-      if (sameDirection(contribution, faceToPathChange) && sameDirection(faceToPathChange, delta(a, b, 'spin_axis'))) {
-        responses.push('spin_axis');
+      if (sameDirection(contribution, faceToPathChange) && sameDirection(faceToPathChange, spin || bend)) {
+        responses.push(spin ? 'spin_axis' : 'route');
       }
     }
+    // Path can influence the start when it lies between measured face and path. A
+    // competing Face Angle association still prevents primary attribution.
+    if (factor === 'path' && context.clubClass && !context.wedge && launch
+      && pairHas(a, b, ['face_angle', 'path', 'launch_dir']) && a.faceReference !== 'center' && b.faceReference !== 'center'
+      && sameDirection(launch, delta(a, b, 'path'))
+      && [a, b].every(row => row.launch_dir >= Math.min(row.face_angle, row.path)
+        && row.launch_dir <= Math.max(row.face_angle, row.path))) responses.push('launch_dir');
     return responses;
   }
 
-  function responsesFor(factor, a, b, channels, context) {
+  function responsesFor(factor, a, b, channels, context, changed) {
     const selected = channels[0];
-    if (!['carry', 'apex'].includes(selected)) return directionalResponse(factor, a, b, channels, context);
+    if (!['carry', 'apex'].includes(selected)) return directionalResponse(factor, a, b, channels, context, changed);
     const observed = delta(a, b, selected), speed = delta(a, b, 'ball_speed');
-    if (factor === 'contact') {
-      return pairHas(a, b, twoCoordinates) && opposite(radial(a) - radial(b), speed)
-        && sameDirection(speed, observed) ? ['ball_speed', selected] : [];
+    const launch = delta(a, b, 'launch'), spin = delta(a, b, 'spin');
+    if (factor === 'contact' && pairHas(a, b, twoCoordinates)) {
+      const results = [];
+      if (opposite(radial(a) - radial(b), speed) && sameDirection(speed, observed)) results.push('ball_speed');
+      const vertical = delta(a, b, 'impact_height');
+      if (changed.includes('impact_height') && sameDirection(launch, delta(a, b, 'apex'))) {
+        if (wood(context.clubClass) && sameDirection(vertical, launch) && (!spin || opposite(vertical, spin))) {
+          results.push('launch', 'apex');
+        }
+      }
+      return results.length ? [...new Set([...results, selected])] : [];
     }
     if (factor === 'club_speed') {
       return sameDirection(delta(a, b, factor), speed) && sameDirection(speed, observed) ? ['ball_speed', selected] : [];
     }
     if (factor !== 'aoa' && factor !== 'dyn_loft') return [];
-    const launch = delta(a, b, 'launch');
     return sameDirection(delta(a, b, factor), launch) && sameDirection(launch, delta(a, b, 'apex'))
       ? [...new Set(['launch', 'apex', selected])] : [];
   }
 
-  function isolated(factor, a, b, responses, context) {
-    const held = FIELD_ORDER.filter(field => !FACTORS[factor].includes(field));
-    if (!equal(a, b, held) || a.faceReference !== b.faceReference) return false;
-    if ([a, b].some(row => row.faceReference && row.faceReference !== 'local')) return false;
-    // With different wood strikes, require face angle at the actual strike, not an unknown face-center reference.
-    if (factor === 'contact' && (!context.clubClass || wood(context.clubClass)) && a.faceReference !== 'local') return false;
-    // Path-to-curve requires measured contact at the same location and face/path consistency.
-    return !responses.includes('spin_axis') || (facePathCompatible(a) && facePathCompatible(b));
+  function baselineProfile(rows, context) {
+    return Object.fromEntries([...FIELD_ORDER, 'low_point', 'swing_plane', 'swing_radius'].map(field => {
+      const measured = rows.filter(row => valid(row, field));
+      if (!measured.length) return [field, null];
+      const ordered = [...measured].sort((a, b) => a[field] - b[field] || order(a, b));
+      const min = ordered[0][field], max = ordered.at(-1)[field];
+      const limits = context.consistency?.[field];
+      const commonReference = field !== 'face_angle' || new Set(measured.map(row => row.faceReference ?? null)).size === 1;
+      const stable = commonReference && measured.length === rows.length && limits && context.evaluateConsistency?.(
+        ordered.map(row => row[field]), { tolerance: limits.tolerance, minimum: limits.minimum },
+      ).status === 'PASS';
+      return [field, { min, max, stable, covered: measured.length * 2 >= rows.length,
+        lower: Math.min(...measured.map(row => row[field] - halfStep(row, field))),
+        upper: Math.max(...measured.map(row => row[field] + halfStep(row, field))) }];
+    }));
   }
 
-  function record(a, b, fields, responses) {
-    const readings = [...new Set([...fields, ...responses])].map(field => ({ field, affected: a[field], baseline: b[field] }));
-    return { affectedId: a.id, baselineId: b.id, affectedShot: a.shot_no, baselineShot: b.shot_no, readings };
+  function outsideBaseline(row, field, bound) {
+    return bound?.covered && (exceeds(row[field] - halfStep(row, field), bound.upper)
+      || exceeds(bound.lower, row[field] + halfStep(row, field)));
+  }
+
+  function comparableControl(a, b, field, bound) {
+    if (!pairHas(a, b, [field])) return false;
+    return !!bound?.stable && a[field] >= bound.min && a[field] <= bound.max;
+  }
+
+  function isolated(factor, a, b, responses, context, profile) {
+    const held = FIELD_ORDER.filter(field => !FACTORS[factor].includes(field));
+    if (!held.every(field => comparableControl(a, b, field, profile[field])) || a.faceReference !== b.faceReference) return false;
+    if ([a, b].some(row => row.faceReference && !['local', 'center'].includes(row.faceReference))) return false;
+    if (factor !== 'contact' && a.faceReference === 'center' && responses.some(key => key === 'launch_dir' || key === 'spin_axis' || key === 'route')) return false;
+    if (factor === 'contact' && (!context.clubClass || wood(context.clubClass)) && !a.faceReference) return false;
+    return !responses.some(key => key === 'spin_axis' || key === 'route') || (facePathCompatible(a) && facePathCompatible(b));
+  }
+
+  function record(a, b, fields, responses = []) {
+    const readings = [...new Set([...fields, ...responses])].filter(field => pairHas(a, b, [field]))
+      .map(field => ({ field, affected: a[field], baseline: b[field] }));
+    return { affectedId: a.id, baselineId: b.id, affectedShot: a.shot_no, baselineShot: b.shot_no, readings, responses };
   }
 
   function observedBridge(factor, a, b, channels, context) {
     if (['carry', 'apex'].includes(channels[0])) {
-      if (factor === 'contact' || factor === 'club_speed') return pairHas(a, b, ['ball_speed']);
+      if (factor === 'contact') return pairHas(a, b, ['ball_speed']) || pairHas(a, b, ['launch', 'apex']);
+      if (factor === 'club_speed') return pairHas(a, b, ['ball_speed']);
       return (factor === 'aoa' || factor === 'dyn_loft') && pairHas(a, b, ['launch', 'apex']);
     }
-    if (factor === 'contact') return wood(context.clubClass) && channels.includes('spin_axis');
-    if (factor === 'path') return channels.includes('spin_axis');
-    return factor === 'face_angle' && (channels.includes('spin_axis')
-      || (context.clubClass && !context.wedge && channels.includes('launch_dir')));
+    if (factor === 'contact') return wood(context.clubClass) && channels.some(key => ['spin_axis', 'route', 'launch_dir'].includes(key));
+    return ['path', 'face_angle'].includes(factor);
   }
 
   // Maximum matching prevents one baseline reading from being counted as repeated evidence.
@@ -177,11 +254,12 @@
     return !sameDirection(offset, row.aoa);
   }
 
-  function geometryRelationship(key, a, b) {
+  function geometryRelationship(key, a, b, profile) {
     const change = delta(a, b, key);
     if (!change) return false;
+    const held = field => comparableControl(a, b, field, profile[field]);
     if (key === 'swing_dir') {
-      return coherentPath(a) && coherentPath(b) && equal(a, b, ['aoa', 'swing_plane'])
+      return coherentPath(a) && coherentPath(b) && held('aoa') && held('swing_plane')
         && sameDirection(change, delta(a, b, 'path'));
     }
     if (!coherentLowPoint(a) || !coherentLowPoint(b)) return false;
@@ -190,59 +268,95 @@
     if (key === 'low_point') {
       return opposite(change, delta(a, b, 'aoa'));
     }
-    if (!equal(a, b, ['low_point'])) return false;
+    if (!held('low_point')) return false;
     const attackMagnitude = Math.abs(a.aoa) - Math.abs(b.aoa);
-    return key === 'swing_plane' ? equal(a, b, ['swing_radius']) && sameDirection(change, attackMagnitude)
-      : equal(a, b, ['swing_plane']) && opposite(change, attackMagnitude);
+    return key === 'swing_plane' ? held('swing_radius') && sameDirection(change, attackMagnitude)
+      : held('swing_plane') && opposite(change, attackMagnitude);
+  }
+
+  function uncertainty(primary, supported, group, measured) {
+    if (primary) return null;
+    if (!group.affected.length || !group.baseline.length) return 'NO_BASELINE';
+    if (supported.length > 1) return 'COMPETING_FACTORS';
+    if (supported.some(item => item.opposed)) return 'CONFLICTING_EVIDENCE';
+    if (supported.some(item => item.comparisons.length >= 2 && item.isolated.length < 2)) return 'UNMATCHED_CONTROLS';
+    if (supported.length) return 'INSUFFICIENT_REPETITION';
+    return measured.length ? 'NO_SUPPORTED_LINK' : 'INSUFFICIENT_DELIVERY';
   }
 
   function evaluatePriority(priority, context) {
-    // Ambiguous join IDs cannot establish independent evidence.
     const counts = new Map();
     for (const row of context.rows) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
     const rows = context.rows.filter(row => counts.get(row.id) === 1).sort(order);
     const group = comparisonGroup(priority, rows) ?? { affected: [], baseline: [] };
+    const profile = baselineProfile(group.baseline, context);
     const misses = new Map(priority.details.misses?.map(miss => [miss.id, miss]));
-    const candidates = new Map(Object.keys(FACTORS).map(factor => [factor, { comparisons: [], isolated: [], opposed: false }]));
+    const candidates = new Map(Object.keys(FACTORS).map(factor => [factor, { measured: [], comparisons: [], isolated: [], opposed: false }]));
     const observations = new Map(Object.keys(GEOMETRY).map(key => [key, []]));
+    const radiusInContext = row => !context.radiusReference
+      || (row.swing_radius >= context.radiusReference[0] && row.swing_radius <= context.radiusReference[1]);
+    const withheldRadius = new Map(group.affected.filter(row => Number.isFinite(row.swing_radius) && !valid(row, 'swing_radius'))
+      .map(row => [row.id, { id: row.id, reason: 'UNRELIABLE_READING' }]));
+    const pairs = [];
     for (const a of group.affected) for (const b of group.baseline) {
-      const channels = outcome(a, b, priority, misses.get(a.id), context.flightLimits);
-      if (!channels.length) continue;
+      const channels = outcome(a, b, priority, misses.get(a.id), context);
+      const fieldsSeen = [], materialFields = [];
       for (const [factor, fields] of Object.entries(FACTORS)) {
-        if (!pairHas(a, b, fields) || !fields.some(field => a[field] !== b[field])) continue;
+        const changes = fields.filter(field => delta(a, b, field)
+          && (field !== 'face_angle' || a.faceReference === b.faceReference));
+        if (!changes.length) continue;
+        fieldsSeen.push(...changes);
         const candidate = candidates.get(factor);
-        const responses = responsesFor(factor, a, b, channels, context);
+        candidate.measured.push(record(a, b, changes));
+        const material = changes.filter(field => outsideBaseline(a, field, profile[field]));
+        materialFields.push(...material);
+        if (!channels.length || !material.length || !pairHas(a, b, fields)) continue;
+        const responses = responsesFor(factor, a, b, channels, context, material);
         if (!responses.length) {
-          candidate.opposed ||= observedBridge(factor, a, b, channels, context) && isolated(factor, a, b, channels, context);
+          candidate.opposed ||= observedBridge(factor, a, b, channels, context) && isolated(factor, a, b, channels, context, profile);
           continue;
         }
         const comparison = record(a, b, fields, responses);
         candidate.comparisons.push(comparison);
-        if (isolated(factor, a, b, responses, context)) {
-          const controls = FIELD_ORDER.filter(field => !fields.includes(field)).map(field => ({ field, value: a[field] }));
+        if (isolated(factor, a, b, responses, context, profile)) {
+          const controls = FIELD_ORDER.filter(field => !fields.includes(field)).map(field => ({
+            field, affected: a[field], baseline: b[field], min: profile[field].min, max: profile[field].max,
+          }));
           candidate.isolated.push({ ...comparison, controls });
         }
         for (const [key, linkedFactor] of Object.entries(GEOMETRY)) {
-          if (linkedFactor === factor && geometryRelationship(key, a, b)) {
-            observations.get(key).push(record(a, b, [key, factor], responses));
+          if (linkedFactor !== factor || !geometryRelationship(key, a, b, profile)) continue;
+          if (key === 'swing_radius' && (!radiusInContext(a) || !radiusInContext(b))) {
+            withheldRadius.set(a.id, { id: a.id, reason: 'OUTSIDE_REFERENCE' });
+            continue;
           }
+          observations.get(key).push(record(a, b, [key, factor], responses));
         }
+      }
+      if (fieldsSeen.length) {
+        const flight = priority.dimension === 'landing' ? [flightRoute(b, context), flightRoute(a, context)] : null;
+        pairs.push({
+          ...record(a, b, fieldsSeen, ['club_speed', 'ball_speed', 'launch', 'spin', 'launch_dir', 'spin_axis', 'apex', 'carry', 'offline']),
+          flight, changed: fieldsSeen, material: materialFields,
+        });
       }
     }
     const factors = [...candidates].map(([factor, evidence]) => ({
-      factor, comparisons: independent(evidence.comparisons), isolated: independent(evidence.isolated), opposed: evidence.opposed,
+      factor, observed: independent(evidence.measured), comparisons: independent(evidence.comparisons),
+      isolated: independent(evidence.isolated), opposed: evidence.opposed,
     }));
-    const plausible = factors.filter(item => item.comparisons.length);
-    const primary = plausible.length === 1 && !plausible[0].opposed && plausible[0].isolated.length >= 2 ? plausible[0] : null;
+    const measured = independent(pairs);
+    const supported = factors.filter(item => item.comparisons.length);
+    const primary = supported.length === 1 && !supported[0].opposed && supported[0].isolated.length >= 2 ? supported[0] : null;
     const geometry = [...observations].flatMap(([field, evidence]) => {
       const comparisons = independent(evidence);
       if (!comparisons.length) return [];
-      // Mixed direction changes can be genuine but do not establish one repeatable geometry clue.
       const directions = new Set(evidence.map(pair => sign(pair.readings[0].affected - pair.readings[0].baseline)));
       if (directions.size !== 1) return [];
       return [{ field, level: comparisons.length >= 2 ? 'A' : 'B', comparisons }];
     });
-    return { primary, factors, potential: plausible.filter(item => item !== primary).map(item => item.factor), geometry };
+    return { primary, factors, measured, supported: supported.map(item => item.factor), geometry,
+      uncertainty: uncertainty(primary, supported, group, measured), withheldRadius: [...withheldRadius.values()].sort(order) };
   }
 
   function evaluate(decision, contexts) {

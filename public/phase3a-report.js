@@ -157,18 +157,21 @@
     contact: pair('Centeredness of contact', '擊球點接近桿面中心的程度'),
     low_point: pair('Low point distance', '最低點距離'),
     swing_dir: labels.swing_direction,
-    aoa: labels.aoa,
-    dyn_loft: labels.dyn_loft,
     launch: pair('Launch angle', '起飛仰角'),
+    spin: pair('Spin rate', '轉速'),
     spin_axis: pair('Spin axis', '旋轉軸'),
-    launch_dir: labels.launch_dir,
+    route: pair('Lateral bend', '側向彎曲'),
   };
   const mirroredImpact = new Set(['face_angle', 'path', 'swing_dir', 'launch_dir', 'spin_axis', 'offline']);
-  function linkedReadings(comparisons, hand) {
-    const example = comparisons[0];
-    const reading = example.readings.map(({ field, affected, baseline }) => {
-      const shown = value => measurement(mirroredImpact.has(field) ? physical(value, hand) : value, field);
-      const label = impactLabels[field], from = shown(baseline), to = shown(affected);
+  function evidenceReading(value, field, hand) {
+    const oriented = mirroredImpact.has(field) ? physical(value, hand) : value;
+    const [en, zh] = field === 'spin' ? ['rpm', '轉／分'] : units[field] ?? ['°', '°'];
+    return pair(oriented + (en === '°' ? en : ' ' + en), oriented + (zh === '°' ? zh : ' ' + zh));
+  }
+
+  function linkedReadings(example, hand, include = () => true) {
+    const reading = example.readings.filter(include).map(({ field, affected, baseline }) => {
+      const label = impactLabels[field], from = evidenceReading(baseline, field, hand), to = evidenceReading(affected, field, hand);
       return pair(label.en + ' ' + from.en + ' → ' + to.en, label.zh + ' ' + from.zh + ' → ' + to.zh);
     });
     const readings = join(reading, ', ', '、');
@@ -176,33 +179,131 @@
       '對照第 ' + example.baselineShot + ' 球 → 受影響的第 ' + example.affectedShot + ' 球 · ' + readings.zh + '。');
   }
 
+  function landingRouteCopy(flight, hand) {
+    const [baseline, affected] = flight ?? [];
+    if (!baseline || !affected || affected.landing == null || baseline.landing == null) return null;
+    const shown = value => measurement(physical(value, hand), 'offline');
+    const start = [shown(baseline.start), shown(affected.start)];
+    const landing = [shown(baseline.landing), shown(affected.landing)];
+    const lines = [pair('Projected start ' + start[0].en + ' → ' + start[1].en,
+      '起飛線推算偏移 ' + start[0].zh + ' → ' + start[1].zh)];
+    let interpretation;
+    if (baseline.method && baseline.method === affected.method) {
+      const bend = [shown(baseline.bend), shown(affected.bend)];
+      lines.push(affected.method === 'DIRECT_CURVE'
+        ? pair('measured Curve ' + bend[0].en + ' → ' + bend[1].en, '實測彎曲 ' + bend[0].zh + ' → ' + bend[1].zh)
+        : pair('estimated lateral bend ' + bend[0].en + ' → ' + bend[1].en, '推算側向彎曲 ' + bend[0].zh + ' → ' + bend[1].zh));
+      const miss = Math.sign(affected.landing - baseline.landing);
+      const fromStart = miss && Math.sign(affected.angle - baseline.angle) === miss
+        && Math.sign(affected.start - baseline.start) === miss;
+      const fromBend = miss && Math.sign(affected.bend - baseline.bend) === miss;
+      if (fromStart && fromBend) interpretation = pair('The projected start and bend both shifted toward the miss.',
+        '起飛線推算偏移與彎曲都朝失誤側變化。');
+      else if (fromStart) interpretation = pair('The projected start shifted toward the miss.', '起飛線推算偏移朝失誤側變化。');
+      else if (fromBend) interpretation = pair('The bend shifted toward the miss.', '彎曲朝失誤側變化。');
+    }
+    lines.push(pair('landing ' + landing[0].en + ' → ' + landing[1].en, '落點 ' + landing[0].zh + ' → ' + landing[1].zh));
+    const combined = join(lines, ', ', '、');
+    const comparison = pair(combined.en + '.', combined.zh + '。');
+    return interpretation ? join([comparison, interpretation]) : comparison;
+  }
+
+  const uncertaintyCopy = {
+    NO_BASELINE: pair('A comparable affected-versus-baseline group was unavailable.', '缺少可比較的受影響球與基準球組。'),
+    COMPETING_FACTORS: pair('Several factors changed together. These comparisons cannot isolate their contributions.',
+      '多項因素同時改變，這些對照無法分辨各自的影響。'),
+    CONFLICTING_EVIDENCE: pair('Some comparable shots showed a conflicting response.', '部分可比較的球出現相互矛盾的反應。'),
+    UNMATCHED_CONTROLS: pair('The other delivery readings lacked sufficient coverage or fell outside the stable baseline.',
+      '其他擊球量測資料覆蓋不足，或偏離穩定基準組的範圍。'),
+    INSUFFICIENT_REPETITION: pair('The association needs a second independent comparison to establish a primary factor.',
+      '目前的關聯還需要另一組獨立對照，才能確定主要影響因素。'),
+    NO_SUPPORTED_LINK: pair('The measured changes did not establish a compatible ball-flight response.',
+      '目前的量測差異不足以支持與球路反應的關聯。'),
+    INSUFFICIENT_DELIVERY: pair('There were too few paired club-delivery readings to evaluate a factor.',
+      '可成對比較的擊球量測太少，無法評估主要因素。'),
+  };
+
   function impactCopy(result, hand) {
     const primary = result?.primary;
     const factor = primary ? impactLabels[primary.factor] : pair('Not Determined', '尚未確定');
-    const lines = [];
+    const observed = [], notes = [];
+    if (result?.measured.length) {
+      const measured = [...result.measured].sort((a, b) => b.material.length - a.material.length || b.changed.length - a.changed.length);
+      const example = primary
+        ? measured.find(item => item.affectedId === primary.isolated[0].affectedId && item.baselineId === primary.isolated[0].baselineId) ?? measured[0]
+        : measured[0];
+      const fields = new Set(example.material.length ? example.material : example.changed);
+      for (const candidate of result.factors) {
+        for (const comparison of candidate.comparisons) {
+          if (comparison.affectedId === example.affectedId && comparison.baselineId === example.baselineId) {
+            comparison.responses.forEach(field => fields.add(field));
+          }
+        }
+      }
+      ['ball_speed', 'launch', 'spin', 'apex', 'carry'].forEach(field => {
+        if (example.readings.some(item => item.field === field && item.affected !== item.baseline)) fields.add(field);
+      });
+      const values = linkedReadings(example, hand, item => fields.has(item.field));
+      observed.push(join([pair('Measured differences.', '量測差異。'), values]));
+      const remaining = new Map(), shown = new Set(fields);
+      for (const candidate of result.factors) for (const comparison of candidate.observed) {
+        for (const item of comparison.readings) if (!shown.has(item.field)) {
+          const key = JSON.stringify([comparison.baselineId, comparison.affectedId]);
+          if (!remaining.has(key)) remaining.set(key, { ...comparison, readings: [] });
+          remaining.get(key).readings.push(item);
+          shown.add(item.field);
+        }
+      }
+      for (const comparison of remaining.values()) observed.push(linkedReadings(comparison, hand));
+      const route = landingRouteCopy(example.flight, hand);
+      if (route) observed.push(route);
+    } else if (result) {
+      observed.push(pair('Measured differences. No reliable paired delivery differences were available.',
+        '量測差異。沒有可靠的成對擊球差異可供比較。'));
+    }
+    if (result?.supported.length) {
+      const grouped = new Map();
+      for (const candidate of result.factors.filter(item => item.comparisons.length)) {
+        const channels = [...new Set(candidate.comparisons.flatMap(item => item.responses))].sort();
+        const key = channels.join(',');
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push(impactLabels[candidate.factor]);
+      }
+      const groups = join([...grouped].map(([key, names]) => {
+        const factors = join(names, ', ', '、');
+        const response = join(key.split(',').map(channel => impactLabels[channel]), ', ', '、');
+        return pair(factors.en + ' (' + response.en + ')', factors.zh + '（' + response.zh + '）');
+      }), ' · ', ' · ');
+      observed.push(pair('Supported associations: ' + groups.en + '.', '有量測支持的關聯：' + groups.zh + '。'));
+    } else if (result) {
+      observed.push(pair('No impact association was established.', '目前無法建立擊球因素與球路的關聯。'));
+    }
     if (primary) {
       const n = primary.isolated.length;
-      lines.push(join([pair(n + ' independent measured comparisons support this factor.',
-        '有 ' + n + ' 組獨立量測對照支持這項因素。'), linkedReadings(primary.isolated, hand)]));
+      notes.push(pair(n + ' independent comparisons support the primary factor.',
+        '有 ' + n + ' 組獨立對照支持這項主要影響因素。'));
       if (primary.factor === 'contact') {
         const speed = primary.isolated[0].controls.find(item => item.field === 'club_speed');
-        const reading = measurement(speed.value, speed.field);
-        lines.push(pair('Club speed was ' + reading.en + ' on both shots in this comparison.',
-          '這組對照的兩球桿頭速度均為 ' + reading.zh + '。'));
+        const baseline = evidenceReading(speed.baseline, speed.field, hand), affected = evidenceReading(speed.affected, speed.field, hand);
+        notes.push(pair('Club speed in the comparison was ' + baseline.en + ' → ' + affected.en + '.',
+          '這組對照的桿頭速度為 ' + baseline.zh + ' → ' + affected.zh + '。'));
       }
-    }
-    if (result?.potential.length) {
-      const alternatives = join(result.potential.map(key => impactLabels[key]), ', ', '、');
-      lines.push(pair('Potential factors, unverified: ' + alternatives.en + '.', '尚未驗證的可能因素：' + alternatives.zh + '。'));
+    } else if (result?.uncertainty) {
+      notes.push(uncertaintyCopy[result.uncertainty]);
     }
     for (const item of result?.geometry ?? []) {
       const label = impactLabels[item.field];
       const level = item.level === 'A' ? pair('Level A · repeated observation', 'A 級 · 重複觀察')
         : pair('Level B · preliminary single-shot clue', 'B 級 · 單球初步線索');
-      lines.push(join([pair(label.en + ' (' + level.en + ').', label.zh + '（' + level.zh + '）。'),
-        linkedReadings(item.comparisons, hand)]));
+      notes.push(join([pair(label.en + ' (' + level.en + ').', label.zh + '（' + level.zh + '）。'),
+        linkedReadings(item.comparisons[0], hand, reading => reading.field === item.field || reading.field === 'aoa' || reading.field === 'path')]));
     }
-    return { impact: pair('Primary Impact Factor: ' + factor.en, '主要影響因素：' + factor.zh), impactDetails: lines };
+    if (result?.withheldRadius.some(item => item.reason === 'OUTSIDE_REFERENCE')) notes.push(pair('A swing-radius reading outside the club reference lacked comparable support.',
+      '有一筆揮桿半徑超出該球桿參考範圍，且缺少可比較的量測支持。'));
+    if (result?.withheldRadius.some(item => item.reason === 'UNRELIABLE_READING')) notes.push(pair('An unreliable swing-radius reading was withheld from the geometry explanation.',
+      '有一筆揮桿半徑讀值不可靠，因此未用於揮桿幾何解讀。'));
+    return { impact: pair('Primary Impact Factor: ' + factor.en, '主要影響因素：' + factor.zh),
+      impactDetails: observed, impactNotes: notes };
   }
 
   function buildReport(decision, hand, impactEvidence = {}) {

@@ -33,18 +33,18 @@ export function testPhase3b(vm, context) {
   const ids = result => result.decision.priorities.map(item => item.id);
   const verifyReport = result => {
     assert.deepEqual(Object.keys(result.evidence), ids(result), "One evidence result per selected Phase 3A priority");
-    for (const { id, title, impact, impactDetails } of result.report.cards) {
+    for (const { id, title, impact, impactDetails, impactNotes } of result.report.cards) {
       const old = result.legacy.cards.find(card => card.id === id);
       assert.deepEqual(title, old.title);
       assert.ok(result.html.includes(impact.en) && result.html.includes(impact.zh));
-      for (const item of impactDetails) assert.ok(result.html.includes(item.en) && result.html.includes(item.zh));
+      for (const item of [...impactDetails, ...impactNotes]) assert.ok(result.html.includes(item.en) && result.html.includes(item.zh));
     }
     assert.doesNotMatch(result.html, /practice plan|swing correction|drill/i);
   };
   const e1Fixture = driverContact();
   const e1 = run(e1Fixture.rows);
   assertFactor(e1, "carry", "contact");
-  assert.deepEqual(evidence(e1).potential, []);
+  assert.deepEqual(evidence(e1).supported, ["contact"]);
   const contact = evidence(e1).primary.isolated;
   assert.deepEqual(contact.map(item => item.affectedShot), [9, 10].sort((a, b) => String(a).localeCompare(String(b))));
   assert.equal(new Set(contact.map(item => item.baselineId)).size, 2);
@@ -58,8 +58,10 @@ export function testPhase3b(vm, context) {
   const e2Fixture = driverContact(true);
   const e2 = run(e2Fixture.rows);
   assertFactor(e2, "carry", null);
-  assert.deepEqual(evidence(e2).potential, ["contact", "club_speed"]);
-  assert.match(e2.html, /Potential factors, unverified/);
+  assert.deepEqual(evidence(e2).supported, ["contact", "club_speed"]);
+  assert.equal(evidence(e2).uncertainty, "COMPETING_FACTORS");
+  assert.match(e2.html, /Supported associations/);
+  assert.match(e2.html, /多項因素同時改變/);
 
   const e3Rows = ironLow("E3"), e4Rows = ironLow("E4"), e5Rows = ironLow("E5");
   const e3 = run(e3Rows, { height: "mid" });
@@ -67,7 +69,7 @@ export function testPhase3b(vm, context) {
   const e5 = run(e5Rows, { height: "mid" });
   for (const [result, expected] of [[e3, "A"], [e4, "B"], [e5, "B"]]) {
     assertFactor(result, "carry", null);
-    assert.deepEqual(evidence(result).potential, ["aoa", "dyn_loft"]);
+    assert.deepEqual(evidence(result).supported, ["aoa", "dyn_loft"]);
     const low = geometry(result, "low_point");
     assert.equal(low?.level, expected);
     assert.equal(low.comparisons.length, expected === "A" ? 2 : 1);
@@ -91,15 +93,17 @@ export function testPhase3b(vm, context) {
   const missingContact = changed(e1Fixture.rows, () => ({ impact_height_mm: null }));
   const missingStrike = run(missingContact);
   assertFactor(missingStrike, "carry", null);
-  assert.ok(!evidence(missingStrike).potential.includes("contact"));
+  assert.ok(!evidence(missingStrike).supported.includes("contact"));
+  assert.ok(evidence(missingStrike).factors.find(item => item.factor === "contact").observed.length > 0);
+  assert.doesNotMatch(missingStrike.html, /Vertical strike spot/);
   const ballOnly = run(e1Fixture.rows.map(({ shot, club, carry, offline, height_ft, ball_speed_mph, launch_angle_deg }) => ({
     shot, club, carry, offline, height_ft, ball_speed_mph, launch_angle_deg,
   })));
   assertFactor(ballOnly, "carry", null);
-  assert.deepEqual(evidence(ballOnly).potential, []);
+  assert.deepEqual(evidence(ballOnly).supported, []);
   assertFactor(run(changed(e1Fixture.rows, () => ({ face_angle_reference: null }))), "carry", null);
   assertFactor(run(changed(e1Fixture.rows, (row, i) => ({ suspect_fields: i === 9 ? "club_speed_mph" : "" }))), "carry", null);
-  const reused = changed(e1Fixture.rows, (row, i) => ({ club_speed_mph: i > 0 && i < 8 ? 108.5 : 108 }));
+  const reused = changed(e1Fixture.rows, (row, i) => ({ club_speed_source: i > 0 && i < 8 ? "suspect" : "" }));
   assertFactor(run(reused), "carry", null);
 
   const conflict = changed(e4Rows, (row, i) => i === 9 ? { swing_direction_deg: 9, low_point_distance_in: -8 } : {});
@@ -141,12 +145,19 @@ export function testPhase3b(vm, context) {
     }
     return { ...arcGeometry(shallow, .1, vsp, radius), low_point_distance_in: 5.8 };
   }
-  const planeClue = run(changed(e3Rows, (row, i) => fixedLowPoint(i < 8 ? 48 : 69, 51.2)));
+  const planeClue = run(changed(e3Rows, (row, i) => fixedLowPoint(i < 8 ? 48 : 69, 39.5)));
   assert.equal(geometry(planeClue, "swing_plane")?.level, "A");
   assert.equal(geometry(planeClue, "swing_radius"), undefined);
-  const radiusClue = run(changed(e3Rows, (row, i) => fixedLowPoint(60, i < 8 ? 51.2 : 39)));
+  const radiusClue = run(changed(e3Rows, (row, i) => fixedLowPoint(60, i < 8 ? 39.5 : 39)));
   assert.equal(geometry(radiusClue, "swing_radius")?.level, "A");
   assert.equal(geometry(radiusClue, "swing_plane"), undefined);
+  const implausibleRadius = run(changed(e3Rows, (row, i) => ({ ...fixedLowPoint(60, i < 8 ? 39.5 : 38),
+    ...(i >= 8 ? { swing_radius_in: 4 } : {}),
+  })));
+  assert.equal(geometry(implausibleRadius, "swing_radius"), undefined);
+  assert.equal(evidence(implausibleRadius).withheldRadius.length, 2);
+  assert.match(implausibleRadius.html, /swing-radius reading outside the club reference/);
+  assert.equal(evidence(e5).withheldRadius[0]?.reason, "UNRELIABLE_READING");
 
   const directionBase = changed(e1Fixture.rows, (row, i) => ({
     carry: 247 + i, offline: 0, height_ft: 101, ball_speed_mph: 160,
@@ -165,6 +176,11 @@ export function testPhase3b(vm, context) {
   assert.equal(geometry(pathResult, "swing_dir", "landing").level, "A");
   const pathsConflict = changed(pathOnly, (row, i) => i < 8 ? {} : ({ face_to_path_deg: -6 }));
   assertFactor(run(pathsConflict), "landing", null);
+  const magnitudeConflict = changed(pathOnly, (row, i) => i < 8 ? {} : ({ face_to_path_deg: 2.2 }));
+  assertFactor(run(magnitudeConflict), "landing", null);
+  assert.ok(!evidence(run(magnitudeConflict), "landing").supported.includes("path"));
+  const roundedFaceToPath = changed(pathOnly, (row, i) => i < 8 ? {} : ({ face_to_path_deg: "6.0" }));
+  assertFactor(run(roundedFaceToPath), "landing", "path");
   const outlyingControls = changed(directionBase, row => ({
     club: "PW", launch_direction_deg: row.shot > 8 ? 3.6 : 0, offline: row.shot > 8 ? 27 : 0,
     face_angle_deg: row.shot > 8 ? 4.5 : .2,
@@ -192,17 +208,87 @@ export function testPhase3b(vm, context) {
   }));
   assertFactor(run(wrongCurve, { shape: "Draw" }), "shape", null);
 
+  // Synthetic wood strike cases. The vertical counterexample keeps Ball Speed and
+  // radial distance fixed, with a compensated local loft and a measured spin change.
+  const vertical = changed(e1Fixture.rows, (row, i) => ({
+    carry: 248 + i, ball_speed_mph: 160, impact_offset_mm: 0, impact_height_mm: i < 8 ? 8 : -8,
+    launch_angle_deg: i < 8 ? 13.2 : 9.3, spin_rate_rpm: i < 8 ? 2300 : 3450,
+    height_ft: i < 8 ? 103 + i % 3 : [76, 73][i - 8], spin_axis_deg: -.7,
+  }));
+  const verticalResult = run(vertical, { height: "mid" });
+  assertFactor(verticalResult, "height", "contact");
+  assert.deepEqual(evidence(verticalResult, "height").supported, ["contact"]);
+  assert.match(verticalResult.html, /Vertical strike spot 8 mm → -8 mm/);
+  assert.match(verticalResult.html, /Spin rate 2300 rpm → 3450 rpm/);
+  assert.match(verticalResult.html, /垂直擊球點 8 毫米 → -8 毫米/);
+  verifyReport(verticalResult);
+
+  const heel = changed(directionBase, (row, i) => ({
+    impact_offset_mm: i < 8 ? 12 : -12, launch_direction_deg: .2, offline: i < 8 ? -5 : 26,
+    face_angle_deg: .2, face_to_path_deg: .1, spin_axis_deg: i < 8 ? -6 : 11,
+  }));
+  const heelResult = run(heel);
+  assertFactor(heelResult, "landing", "contact");
+  assert.match(heelResult.html, /estimated lateral bend/);
+  assert.match(heelResult.html, /The bend shifted toward the miss/);
+  assert.match(heelResult.html, /推算側向彎曲/);
+  const directlyTrackedHeel = changed(heel, (row, i) => ({ curve_yd: i < 8 ? -6 : 25,
+    curve_source: "tracked", curve_reference: "initial_launch_line" }));
+  assert.match(run(directlyTrackedHeel).html, /measured Curve/);
+  const confounded = changed(heel, (row, i) => i < 8 ? {} : ({
+    face_angle_deg: 3.8, face_to_path_deg: 3.7, launch_direction_deg: 3.1, offline: 31,
+  }));
+  const confoundedResult = run(confounded);
+  assertFactor(confoundedResult, "landing", null);
+  assert.deepEqual(evidence(confoundedResult, "landing").supported, ["contact", "face_angle"]);
+  assert.equal(evidence(confoundedResult, "landing").uncertainty, "COMPETING_FACTORS");
+  assert.match(confoundedResult.html, /Projected start/);
+  assert.match(confoundedResult.html, /projected start and bend both shifted toward the miss/);
+  assert.match(confoundedResult.html, /Several factors changed together/);
+  for (const original of [heel, confounded, directlyTrackedHeel]) {
+    const left = changed(original, row => ({ ...Object.fromEntries(mirroredFields.map(field => [field, -row[field]])),
+      face_to_path_deg: -row.face_to_path_deg, curve_yd: row.curve_yd == null ? null : -row.curve_yd,
+    }));
+    const expected = run(original);
+    assert.deepEqual(run(left.reverse(), { hand: "left" }).evidence, expected.evidence);
+    assert.deepEqual(run([...original].reverse()).evidence, expected.evidence);
+  }
+
+  const isolatedCarry = changed(e2Fixture.rows, (row, i) => i === 8 ? {
+    carry: 249, impact_offset_mm: 0, club_speed_mph: 108, ball_speed_mph: 160, height_ft: 100,
+  } : {});
+  const isolatedCarryResult = run(isolatedCarry);
+  assertFactor(isolatedCarryResult, "carry", null);
+  assert.deepEqual(evidence(isolatedCarryResult).supported, ["contact", "club_speed"]);
+  assert.equal(evidence(isolatedCarryResult).measured.length, 1);
+
+  const noisy = changed(e1Fixture.rows, (row, i) => ({
+    club_speed_mph: i % 2 ? 108.14 : 107.91, attack_angle_deg: i % 2 ? 2.13 : 1.92,
+    dynamic_loft_deg: i % 2 ? 14.31 : 14.12, face_angle_deg: i % 2 ? .27 : .16,
+    club_path_deg: i % 2 ? .66 : .53,
+    ...(i >= 8 ? { club_speed_mph: i === 8 ? 108.02 : 108.06, attack_angle_deg: 2.04,
+      dynamic_loft_deg: 14.2, face_angle_deg: .21, club_path_deg: .59 } : {}),
+  }));
+  const noisyResult = run(noisy);
+  assertFactor(noisyResult, "carry", "contact");
+  assert.ok(evidence(noisyResult).primary.isolated.every(item => item.controls.some(control => control.affected !== control.baseline)));
+  assert.deepEqual(run([...noisy].reverse()).evidence, noisyResult.evidence);
+  const uncertainNoisy = run(changed(noisy, (row, i) => i < 8 ? {} : ({ club_speed_mph: 108.2 })));
+  assertFactor(uncertainNoisy, "carry", null);
+  assert.deepEqual(evidence(uncertainNoisy).supported, ["contact"]);
+  assert.equal(evidence(uncertainNoisy).uncertainty, "UNMATCHED_CONTROLS");
+
   const eResults = [e1, e2, e3, e4, e5].map((result, index) => ({
     case: "E" + (index + 1), priorities: result.decision.priorities.map(({ dimension, id }) => ({
       dimension, factor: result.evidence[id].primary?.factor ?? "Not Determined",
-      potential: result.evidence[id].potential,
+      supported: result.evidence[id].supported,
       geometry: result.evidence[id].geometry.map(({ field, level, comparisons }) => ({
         field, level, pairs: comparisons.map(({ baselineShot, affectedShot }) => [baselineShot, affectedShot]),
       })),
     })),
   }));
   console.log("Phase 3B synthetic QA", JSON.stringify(eResults));
-  console.log("Phase 3B E1 before/after", JSON.stringify({
-    before: e1.legacy.cards[0].impact, after: e1.report.cards[0].impact, examples: e1.report.cards[0].impactDetails,
+  console.log("Phase 3B bilingual comparisons", JSON.stringify({
+    before: e1.legacy.cards[0].impact, primary: e1.report.cards[0], uncertain: e2.report.cards[0],
   }));
 }

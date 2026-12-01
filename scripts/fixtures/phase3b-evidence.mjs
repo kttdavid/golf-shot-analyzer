@@ -23,7 +23,7 @@ export function driverContact(slower = false) {
   return { rows, provenance };
 }
 
-export function arcGeometry(attack, path, vsp = 60, radius = 51.2) {
+export function arcGeometry(attack, path, vsp = 60, radius = 39.5) {
   // An ideal inclined circular arc. Low Point is the signed horizontal displacement
   // along the target axis in this fixture, not a reverse-engineered monitor estimator.
   const plane = rad(vsp), aoa = rad(attack);

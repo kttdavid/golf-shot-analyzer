@@ -77,8 +77,15 @@ function importEvidenceMetadata(raw) {
   if(key.endsWith('_source')&&unusable.includes(value.toLowerCase()))untrusted.push(csvField(key.slice(0,-7)));
  });
  const source=String(raw.face_angle_reference||'').toLowerCase().replace(/[ -]+/g,'_');
- const faceReference=['impact_location','local','strike_location'].includes(source)?'local':source||null;
- return {evidenceUntrusted:[...new Set(untrusted)].filter(field=>SHOT_FIELDS.includes(field)).sort(),faceReference};
+ const faceReference=['impact_location','local','strike_location'].includes(source)?'local':
+  ['face_center','face_centre','center','centre'].includes(source)?'center':source||null;
+ const evidenceSteps=Object.fromEntries(SHOT_FIELDS.flatMap(field=>{
+  const number=(raw[field]||'').match(/^[+-]?(\d+(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?(?:\s*[A-Z])?$/i);
+  if(!number)return [];
+  const step=10**(Number(number[4]||0)-(number[2]||number[3]||'').length);
+  return Number.isFinite(step)&&step>0?[[field,step]]:[];
+ }));
+ return {evidenceUntrusted:[...new Set(untrusted)].filter(field=>SHOT_FIELDS.includes(field)).sort(),faceReference,evidenceSteps};
 }
 function parseCsv(text){
   const lines=String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(lines.length<2)throw new Error('The CSV needs a header row and at least one shot.');
@@ -140,6 +147,9 @@ function prepareShots(rows){
     const original=seen.get(signature);
     original.evidenceUntrusted=[...new Set([...(original.evidenceUntrusted||[]),...(shot.evidenceUntrusted||[])])].sort();
     if((original.faceReference??null)!==(shot.faceReference??null))original.faceReference='conflicting';
+    for(const [field,step] of Object.entries(shot.evidenceSteps||{})){
+     original.evidenceSteps={...original.evidenceSteps,[field]:Math.max(original.evidenceSteps?.[field]||0,step)};
+    }
     continue;
    }
    seen.set(signature,shot);
@@ -2045,7 +2055,8 @@ function outcomeInputs(){
 function phase3bEvidence(decision){
  return window.Phase3B.evaluate(decision,outcomeInputs().map(({official,rows})=>({
   club:official.club,clubClass:cat(official.club),wedge:radCat(official.club)==='wedge',
-  flightLimits:window.Phase3A.V1,rows,
+  flightLimits:window.Phase3A.V1,lateralEvidence:window.Phase3A.lateralEvidence,
+  evaluateConsistency,consistency:official.consistency,radiusReference:RADREF[radCat(official.club)],rows,
  })));
 }
 function phase3aSteps(){
@@ -2069,8 +2080,8 @@ function drawPhase3A(decision,duplicates=0){
  $('weak').innerHTML=model.cards.length?model.cards.map(card=>
   '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
   +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
-  +list(card.supporting)+'<p class="notable-note">'+paired(card.impact)+'</p>'
-  +list(card.impactDetails)+'</div>').join('')
+  +list(card.supporting)+list(card.impactDetails)+'<p class="notable-note">'+paired(card.impact)+'</p>'
+  +list(card.impactNotes)+'</div>').join('')
   :'<div class="card summary-card"><h3>'+paired({en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
  const unusual=model.clubs.flatMap(group=>group.isolated);
  $('notable-section').classList.toggle('hide',!unusual.length);
