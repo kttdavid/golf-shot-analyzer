@@ -68,6 +68,102 @@
     return { affected, baseline };
   }
 
+  function patternTarget(priority, patterns, context) {
+    const straightStart = patterns.find(item => item.dimension === 'start' && item.scope?.shapeTarget === 'Straight');
+    const pattern = (priority.dimension === 'shape' ? straightStart : null)
+      ?? patterns.find(item => item.dimension === priority.dimension)
+      ?? patterns.find(item => item.dimension === 'start' || item.dimension === 'curve');
+    if (!pattern) return null;
+    const { dimension, variant, scope } = pattern;
+    const field = OUTCOME[dimension];
+    if (!field) {
+      if (dimension !== 'shape' || scope?.shapeTarget !== 'Straight' || !['Pull', 'Push'].includes(variant)) return null;
+      return { field: 'launch_dir', side: variant === 'Push' ? 1 : -1, ids: pattern.shotIds,
+        edge: () => context.startBoundary, source: 'STRAIGHT_GOAL' };
+    }
+    if (dimension === 'height') {
+      const order = ['low', 'medium', 'high'];
+      if (!order.includes(variant) || !order.includes(scope?.heightTarget) || variant === scope.heightTarget) return null;
+      const side = order.indexOf(variant) < order.indexOf(scope.heightTarget) ? -1 : 1;
+      const index = scope.heightTarget === 'high' || (scope.heightTarget === 'medium' && side > 0) ? 1 : 0;
+      return { field, side, ids: pattern.shotIds, edge: row => row.heightBand?.[index], source: 'CLUB_SPEED_APEX_BAND' };
+    }
+    if (dimension === 'start' && scope?.shapeTarget === 'Straight') {
+      return { field, side: variant, ids: pattern.shotIds, edge: () => context.startBoundary, source: 'STRAIGHT_GOAL' };
+    }
+    if (dimension === 'curve' && scope?.shapeTarget === 'Straight') {
+      return { field, side: variant, ids: pattern.shotIds, edge: () => context.curveBoundary, source: 'STRAIGHT_GOAL' };
+    }
+    if (dimension === 'landing') {
+      return { field, side: variant, ids: pattern.shotIds,
+        edge: row => valid(row, 'carry') ? row.carry * context.landingFraction : null, source: 'LANDING_CORRIDOR' };
+    }
+    if (dimension === 'carry' && Number.isFinite(scope?.carryTarget)) {
+      return { field, side: -1, ids: pattern.shotIds, edge: () => scope.carryTarget, source: 'CARRY_GOAL' };
+    }
+    return null;
+  }
+
+  function targetReadings(target, rows) {
+    if (!target) return [];
+    const ids = new Set(target.ids);
+    return rows.flatMap(row => {
+      if (!ids.has(row.id) || !valid(row, target.field)) return [];
+      if (target.field === 'offline' && row.offlineSource === 'modeled') return [];
+      const edge = target.edge(row);
+      if (!Number.isFinite(edge)) return [];
+      const value = row[target.field];
+      const gap = target.field === 'apex' || target.field === 'carry' ? target.side * (value - edge) : target.side * value - edge;
+      return gap > 0 ? [{ row, edge, gap }] : [];
+    }).sort((a, b) => a.gap - b.gap || order(a.row, b.row));
+  }
+
+  function minimumSeparation(target, edge, context) {
+    const limits = context.flightLimits;
+    const [floor, fraction] = { apex: limits.height[0], carry: limits.carry[0], offline: limits.landing[0] }[target.field] ?? [];
+    if (target.field === 'launch_dir') return limits.start[0];
+    if (target.field === 'spin_axis') return limits.curve[0];
+    return Math.max(floor, Math.abs(edge) * (target.field === 'offline' ? fraction / context.landingFraction : fraction));
+  }
+
+  function targetGroup(relative, target, readings, context) {
+    const successful = relative.baseline.length;
+    const hasPairs = Object.values(FACTORS).some(fields => relative.baseline.filter(row => pairHas(row, row, fields)).length >= 2);
+    if (!target || hasPairs) return { ...relative, method: 'RELATIVE', successful };
+    let split = 0, widest = 0;
+    for (let i = 1; i < readings.length; i++) {
+      const a = readings[i - 1], b = readings[i];
+      const separation = b.gap - a.gap - halfStep(a.row, target.field) - halfStep(b.row, target.field);
+      if (separation > widest && separation >= minimumSeparation(target, b.edge, context)
+        && i + successful >= 2 && readings.length - i >= 2) {
+        widest = separation;
+        split = i;
+      }
+    }
+    if (!split) return { ...relative, method: 'TARGET_GUIDED', successful };
+    return { affected: readings.slice(split).map(item => item.row),
+      baseline: [...relative.baseline, ...readings.slice(0, split).map(item => item.row)],
+      method: 'TARGET_GUIDED', successful, betterMisses: split };
+  }
+
+  function targetSummary(target, readings, context) {
+    if (!target || !readings.length) return null;
+    const range = field => {
+      const values = readings.map(({ row }) => row).filter(row => valid(row, field)).map(row => row[field]);
+      return values.length ? [Math.min(...values), Math.max(...values)] : null;
+    };
+    const edges = readings.map(item => item.edge);
+    const { row, edge } = readings.at(-1);
+    const fields = [target.field, 'ball_speed', 'launch_dir', 'face_angle', 'path', 'impact_offset',
+      'impact_height', 'dyn_loft', 'aoa', 'launch', 'spin'];
+    return {
+      field: target.field, side: target.side, source: target.source, clubClass: context.clubClass,
+      minEdge: Math.min(...edges), maxEdge: Math.max(...edges), edge, count: readings.length,
+      ballSpeed: range('ball_speed'), clubSpeed: range('club_speed'), exampleShot: row.shot_no,
+      measurements: [...new Set(fields)].filter(field => valid(row, field)).map(field => ({ field, value: row[field] })),
+    };
+  }
+
   function flightRoute(row, context) {
     if (!valid(row, 'carry') || !valid(row, 'launch_dir') || Math.abs(row.launch_dir) >= 90) return null;
     const start = row.carry * Math.tan(row.launch_dir * Math.PI / 180);
@@ -123,6 +219,42 @@
     return !exceeds(Math.abs(row.f2p - expected), fields.reduce((sum, field) => sum + halfStep(row, field), 0));
   }
 
+  function referenceStrike(row, context) {
+    return context.strikeZone && pairHas(row, row, twoCoordinates) && twoCoordinates.every((field, index) => {
+      const range = context.strikeZone[index ? 'y' : 'x'];
+      return row[field] >= range[0] && row[field] <= range[1];
+    });
+  }
+
+  function launchCompatibility(row, context) {
+    if (!context.clubClass || context.wedge || !pairHas(row, row, ['face_angle', 'path', 'launch_dir'])
+      || ![null, undefined, 'local'].includes(row.faceReference)
+      || (row.faceReference !== 'local' && !referenceStrike(row, context))) return 'UNKNOWN';
+    const bounds = (field, side) => row[field] + side * halfStep(row, field);
+    // Source-backed "closer to the local face than path" envelope. Its midpoint
+    // is the equal-distance boundary, not a fitted impact-response coefficient.
+    const [faceLow, faceHigh] = [-1, 1].map(side => bounds('face_angle', side));
+    const lower = Math.min(faceLow, (faceLow + bounds('path', -1)) / 2);
+    const upper = Math.max(faceHigh, (faceHigh + bounds('path', 1)) / 2);
+    return exceeds(lower, bounds('launch_dir', 1)) || exceeds(bounds('launch_dir', -1), upper)
+      ? 'CONTRADICTORY' : 'COMPATIBLE';
+  }
+
+  function targetFaceFocus(target, readings, context) {
+    if (target?.source !== 'STRAIGHT_GOAL' || target.field !== 'launch_dir' || readings.length < 2 || readings.length !== target.ids.length) return null;
+    const compatible = ({ row, edge, gap }) => referenceStrike(row, context) && launchCompatibility(row, context) === 'COMPATIBLE'
+      && gap - halfStep(row, 'launch_dir') >= context.flightLimits.start[0]
+      && facePathCompatible(row) && row.face_angle * target.side - halfStep(row, 'face_angle') > edge
+      && Math.abs(row.path) + halfStep(row, 'path') <= edge;
+    if (!readings.every(compatible)) return null;
+    const { row } = readings.at(-1);
+    return {
+      factor: 'face_angle', direction: 'TOWARD_START_GOAL', consistency: false, provisional: false, kind: 'TARGET_GUIDED',
+      exampleShot: row.shot_no, face: row.face_angle, path: row.path, launch: row.launch_dir,
+      goal: { field: target.field, source: target.source, edge: readings.at(-1).edge },
+    };
+  }
+
   function directionalResponse(factor, a, b, channels, context, changed) {
     const first = flightRoute(a, context), second = flightRoute(b, context);
     const routeDelta = first?.method && first.method === second?.method ? first.bend - second.bend : null;
@@ -130,15 +262,17 @@
     // Route evidence can supply direction when Spin Axis is unavailable. A measured
     // Spin Axis that is steady or points elsewhere retains priority over the estimate.
     const bend = channels.includes('route') && !pairHas(a, b, ['spin_axis']) ? routeDelta : null;
-    const launch = channels.includes('launch_dir') ? delta(a, b, 'launch_dir') : 0;
+    const statuses = [a, b].map(row => launchCompatibility(row, context));
+    if (statuses.includes('CONTRADICTORY')) return [];
+    const launch = channels.includes('launch_dir') && statuses.every(status => status === 'COMPATIBLE')
+      ? delta(a, b, 'launch_dir') : 0;
     if (factor === 'contact') {
       if (!wood(context.clubClass) || !changed.includes('impact_offset') || !pairHas(a, b, twoCoordinates)) return [];
       const shift = delta(a, b, 'impact_offset');
       if (opposite(shift, spin) || (!spin && bend != null && opposite(shift, bend))) {
         return spin ? ['spin_axis'] : ['route'];
       }
-      // Bulge can affect the start compared with a documented face-center reference.
-      if (a.faceReference === 'center' && b.faceReference === 'center' && sameDirection(shift, launch)) return ['launch_dir'];
+      // Center-face readings on woods do not establish local face angle or bulge magnitude.
       return [];
     }
     if ((factor !== 'face_angle' && factor !== 'path') || a.faceReference !== b.faceReference) return [];
@@ -159,9 +293,7 @@
     // competing Face Angle association still prevents primary attribution.
     if (factor === 'path' && context.clubClass && !context.wedge && launch
       && pairHas(a, b, ['face_angle', 'path', 'launch_dir']) && a.faceReference !== 'center' && b.faceReference !== 'center'
-      && sameDirection(launch, delta(a, b, 'path'))
-      && [a, b].every(row => row.launch_dir >= Math.min(row.face_angle, row.path)
-        && row.launch_dir <= Math.max(row.face_angle, row.path))) responses.push('launch_dir');
+      && sameDirection(launch, delta(a, b, 'path'))) responses.push('launch_dir');
     return responses;
   }
 
@@ -382,6 +514,7 @@
       : consistency ? 'STABILIZE' : 'MONITOR';
     return {
       factor: candidate.factor, direction, consistency, provisional: direction === 'MONITOR',
+      kind: direction === 'MONITOR' ? 'PRELIMINARY' : group.method === 'TARGET_GUIDED' ? 'TARGET_GUIDED' : 'COMPARISON_SUPPORTED',
       references: targetFields.map(field => ({ field, min: profile[field].min, max: profile[field].max })),
       comparisonCount: comparisons.length, controlledCount: candidate.isolated.length,
       responsiveFields: responses, example: comparisons[0],
@@ -406,8 +539,10 @@
     return selected;
   }
 
-  function uncertainty(primary, supported, group, measured, uncertainMagnitude) {
+  function uncertainty(primary, supported, group, measured, uncertainMagnitude, inconsistentLaunch) {
     if (primary) return null;
+    if (inconsistentLaunch) return 'INCOMPATIBLE_LAUNCH';
+    if (group.method === 'TARGET_GUIDED') return 'TARGET_GUIDED_ONLY';
     if (!group.affected.length || !group.baseline.length) return 'NO_BASELINE';
     if (supported.length > 1) return 'COMPETING_FACTORS';
     if (supported.some(item => item.opposed)) return 'CONFLICTING_EVIDENCE';
@@ -424,7 +559,15 @@
     for (const row of context.rows) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
     const rows = context.rows.filter(row => counts.get(row.id) === 1).sort(order);
     const patterns = relevantPatterns(priority, findings, observationsForClub);
-    const group = comparisonGroup(priority, rows, patterns) ?? { affected: [], baseline: [] };
+    const relative = comparisonGroup(priority, rows, patterns) ?? { affected: [], baseline: [] };
+    const target = patternTarget(priority, patterns, context);
+    const readings = targetReadings(target, rows);
+    const group = targetGroup(relative, target, readings, context);
+    const directional = ['landing', 'start', 'curve', 'repeatability', 'shape'].includes(priority.dimension);
+    const directionalIds = new Set([...relative.affected, ...group.baseline].map(row => row.id));
+    const incompatible = directional ? rows.filter(row => directionalIds.has(row.id)
+      && launchCompatibility(row, context) === 'CONTRADICTORY') : [];
+    const inconsistentLaunch = incompatible.length > 0;
     const profile = baselineProfile(group.baseline, context);
     const misses = new Map(priority.details.misses?.map(miss => [miss.id, miss]));
     const candidates = new Map(Object.keys(FACTORS).map(factor => [factor, { measured: [], comparisons: [], isolated: [], opposed: false }]));
@@ -448,6 +591,11 @@
         const material = changes.filter(field => contextualDeparture(a, field, profile[field], context));
         materialFields.push(...material);
         if (!channels.length || !pairHas(a, b, fields)) continue;
+        // Without on-goal comparisons, compare trajectory at measured Ball Speed.
+        // Flight targets remain outcome references and do not prescribe ideal delivery numbers.
+        if (group.method === 'TARGET_GUIDED' && target?.field === 'apex'
+          && (!pairHas(a, b, ['ball_speed']) || (factor !== 'club_speed'
+            && contextualDeparture(a, 'ball_speed', profile.ball_speed, context)))) continue;
         const compatible = responsesFor(factor, a, b, channels, context, material.length ? material : changes);
         const distance = channels[0] === 'carry' || channels[0] === 'apex';
         const corroborated = supportedResponses(compatible, a, b, profile, context);
@@ -478,7 +626,8 @@
         }
         const comparison = { ...record(a, b, fields, responses), material, ...(speedEffect ? { speedEffect } : {}) };
         candidate.comparisons.push(comparison);
-        if ((!speedEffect || speedEffect.includesMeasured) && isolated(factor, a, b, responses, context, profile)) {
+        if (group.method === 'RELATIVE' && (!speedEffect || speedEffect.includesMeasured)
+          && isolated(factor, a, b, responses, context, profile)) {
           const controls = FIELD_ORDER.filter(field => !fields.includes(field)).map(field => ({
             field, affected: a[field], baseline: b[field], min: profile[field].min, max: profile[field].max,
           }));
@@ -500,7 +649,7 @@
     }));
     const measured = independent(pairs);
     const supported = factors.filter(item => item.comparisons.length);
-    const primary = supported.length === 1 && !supported[0].opposed && supported[0].isolated.length >= 2 ? supported[0] : null;
+    const primary = !inconsistentLaunch && supported.length === 1 && !supported[0].opposed && supported[0].isolated.length >= 2 ? supported[0] : null;
     const geometry = [...observations].flatMap(([field, evidence]) => {
       const comparisons = independent(evidence);
       if (!comparisons.length) return [];
@@ -508,10 +657,19 @@
       if (directions.size !== 1) return [];
       return [{ field, level: comparisons.length >= 2 ? 'A' : 'B', comparisons }];
     });
-    const recommendations = selectRecommendations(supported, priority, patterns, findings, group, profile, context);
+    const recommendations = inconsistentLaunch ? [] : selectRecommendations(supported, priority, patterns, findings, group, profile, context);
+    if (!inconsistentLaunch && group.method === 'TARGET_GUIDED' && !recommendations.length && !supported.length) {
+      const startTarget = patternTarget({ dimension: 'start' }, patterns.filter(item => item.dimension === 'start'), context);
+      const guide = startTarget ?? target;
+      const focus = targetFaceFocus(guide, guide === target ? readings : targetReadings(guide, relative.affected), context);
+      if (focus) recommendations.push(focus);
+    }
     return { primary, factors, measured, supported: supported.map(item => item.factor), geometry, recommendations,
-      coverage: { affected: group.affected.length, baseline: group.baseline.length },
-      uncertainty: uncertainty(primary, supported, group, measured, uncertainMagnitude), withheldRadius: [...withheldRadius.values()].sort(order) };
+      coverage: { affected: group.affected.length, baseline: group.baseline.length,
+        successful: group.successful, betterMisses: group.betterMisses ?? 0 },
+      method: group.method, target: targetSummary(target, readings, context),
+      incompatibleLaunch: incompatible.map(row => ({ shot: row.shot_no, face: row.face_angle, path: row.path, launch: row.launch_dir })),
+      uncertainty: uncertainty(primary, supported, group, measured, uncertainMagnitude, inconsistentLaunch), withheldRadius: [...withheldRadius.values()].sort(order) };
   }
 
   function evaluate(decision, contexts) {

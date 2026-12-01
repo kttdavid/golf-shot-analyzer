@@ -168,6 +168,8 @@ export function testPhase3b(vm, context) {
     consistency: false, provisional: false }]);
   assert.match(directionalPattern.html, /Increase dynamic loft/);
   assert.match(directionalPattern.html, /提高動態仰角/);
+  assert.equal(evidence(directionalPattern, "height").coverage.successful, 2);
+  assert.equal(evidence(directionalPattern, "height").recommendations[0].kind, "COMPARISON_SUPPORTED");
   const broadPattern = changed(lowPattern, (row, i) => i >= 8 ? {} : ({
     dynamic_loft_deg: 10 + i, launch_angle_deg: 7 + i, height_ft: 43 + i * 3,
   }));
@@ -179,6 +181,50 @@ export function testPhase3b(vm, context) {
   const unexplainedLow = run(changed(lowPattern, () => ({ dynamic_loft_deg: null, attack_angle_deg: null })), { height: "mid" });
   assert.deepEqual(recommendations(unexplainedLow, "height"), []);
   verifyReport(unexplainedLow);
+
+  const oneOnGoal = changed(lowPattern, (row, i) => i !== 8 ? {} : ({
+    height_ft: 59, launch_angle_deg: 12, dynamic_loft_deg: 16,
+  }));
+  const oneReference = run(oneOnGoal, { height: "mid" });
+  assert.equal(evidence(oneReference, "height").coverage.successful, 1);
+  assert.equal(evidence(oneReference, "height").method, "TARGET_GUIDED");
+  assertFactor(oneReference, "height", null);
+  assert.equal(evidence(oneReference, "height").recommendations[0]?.kind, "PRELIMINARY");
+  verifyReport(oneReference);
+
+  const noOnGoal = changed(lowPattern, (row, i) => ({
+    height_ft: i < 5 ? 45 : 63, launch_angle_deg: i < 5 ? 8 : 14,
+    dynamic_loft_deg: i < 5 ? 10 : 19, ball_speed_mph: 113,
+  }));
+  const closerMisses = run(noOnGoal, { height: "mid" });
+  const closerHeight = evidence(closerMisses, "height");
+  assert.equal(closerHeight.coverage.successful, 0);
+  assert.equal(closerHeight.coverage.betterMisses, 5);
+  assert.equal(closerHeight.recommendations[0]?.kind, "TARGET_GUIDED");
+  assert.equal(closerHeight.recommendations[0]?.direction, "INCREASE");
+  assert.equal(closerHeight.target.minEdge, 75);
+  assertFactor(closerMisses, "height", null);
+  assert.match(closerMisses.html, /closer shots that still missed the goal/);
+  assert.match(closerMisses.html, /較接近目標但仍未達標/);
+  verifyReport(closerMisses);
+  assert.deepEqual(run([...noOnGoal].reverse(), { height: "mid" }).evidence, closerMisses.evidence);
+
+  const uniformLow = changed(noOnGoal, (row, i) => ({
+    height_ft: 59 + i % 2, launch_angle_deg: 12, dynamic_loft_deg: 16,
+  }));
+  for (const rows of [uniformLow, changed(uniformLow, () => ({ ball_speed_mph: null, dynamic_loft_deg: null }))]) {
+    const fallback = run(rows, { height: "mid" });
+    const result = evidence(fallback, "height");
+    assert.equal(result.coverage.successful, 0);
+    assert.equal(result.coverage.betterMisses, 0);
+    assert.equal(result.target.count, 10);
+    assert.ok(result.recommendations.length === 0 && result.primary === null);
+    assert.ok(fallback.decision.findings.some(item => item.type === "PATTERN_PROBLEM" && item.dimension === "height"
+      && item.shotIds.length === 10));
+    assert.match(fallback.html, /raise apex toward the lower edge.*75 ft at the recorded club speeds/);
+    assert.match(fallback.html, /彈道最高點提高至接近所選高度區間的下限/);
+    verifyReport(fallback);
+  }
 
   // Hold the model's horizontal Low Point fixed while isolating a geometry change.
   function fixedLowPoint(vsp, radius) {
@@ -213,6 +259,44 @@ export function testPhase3b(vm, context) {
     face_angle_deg: 4.5, launch_direction_deg: 3.6, spin_axis_deg: 7, offline: 27,
   }));
   assertFactor(run(faceOnly), "landing", "face_angle");
+  const implausibleFace = changed(faceOnly, (row, i) => i < 8 ? {} : ({ launch_direction_deg: 35, offline: 179 }));
+  const implausible = run(implausibleFace);
+  const implausibleLanding = evidence(implausible, "landing");
+  assert.deepEqual(implausibleLanding.supported, []);
+  assert.deepEqual(implausibleLanding.recommendations, []);
+  assertFactor(implausible, "landing", null);
+  assert.equal(implausibleLanding.uncertainty, "INCOMPATIBLE_LAUNCH");
+  assert.match(implausible.html, /Face angle 4\.5°, Club path 0\.1°, Start direction 35°/);
+  verifyReport(implausible);
+  const mirroredImplausible = changed(implausibleFace, row => Object.fromEntries(mirroredFields.map(field => [field, -row[field]])));
+  assert.deepEqual(run(mirroredImplausible.reverse(), { hand: "left" }).evidence, implausible.evidence);
+
+  const allRight = changed(directionBase, () => ({ face_angle_deg: 4.5, launch_direction_deg: 3.6, spin_axis_deg: .2, offline: 10 }));
+  const forward = run(allRight, { shape: "Straight" });
+  const forwardPriority = forward.decision.priorities.find(item => item.dimension === "start" || item.dimension === "shape");
+  assert.ok(forwardPriority);
+  const forwardEvidence = evidence(forward, forwardPriority.dimension);
+  assert.equal(forwardEvidence.target.count, 10);
+  assert.equal(forwardEvidence.coverage.successful, 0);
+  assert.equal(forwardEvidence.recommendations[0]?.factor, "face_angle");
+  assert.equal(forwardEvidence.recommendations[0]?.direction, "TOWARD_START_GOAL");
+  assert.equal(forwardEvidence.recommendations[0]?.kind, "TARGET_GUIDED");
+  assert.equal(forwardEvidence.primary, null);
+  assert.match(forward.html, /bring the start line within ±0\.5°/);
+  assert.match(forward.html, /讓起飛方向回到目標線 ±0\.5° 內/);
+  verifyReport(forward);
+  const mirroredTarget = changed(allRight, row => Object.fromEntries(mirroredFields.map(field => [field, -row[field]])));
+  const mirroredForward = run(mirroredTarget.reverse(), { hand: "left", shape: "Straight" });
+  assert.deepEqual(mirroredForward.evidence, forward.evidence);
+  assert.match(mirroredForward.html, /local face angle of -4\.5°/);
+  const unknownLocal = run(changed(allRight, () => ({ face_angle_reference: "face_center", impact_offset_mm: 13 })), { shape: "Straight" });
+  assert.ok(Object.values(unknownLocal.evidence).every(item => item.recommendations.length === 0));
+  const noPath = run(changed(allRight, () => ({ club_path_deg: null })), { shape: "Straight" });
+  assert.ok(Object.values(noPath.evidence).every(item => item.recommendations.length === 0));
+  assert.match(noPath.html, /Ball-flight objective/);
+  const nearRight = run(changed(allRight, () => ({ face_angle_deg: .9, launch_direction_deg: .7, offline: 3 })), { shape: "Straight" });
+  assert.ok(nearRight.decision.priorities.some(item => item.dimension === "shape"));
+  assert.ok(Object.values(nearRight.evidence).every(item => item.recommendations.length === 0));
   const pathOnly = changed(directionBase, (row, i) => i < 8 ? {} : ({
     ...arcGeometry(2, -6, 49, 54), launch_direction_deg: -.6, spin_axis_deg: 15, offline: 23,
   }));

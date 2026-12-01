@@ -215,18 +215,74 @@
     repeatability: pair('ball-flight repeatability', '球路重現性'),
   };
 
+  const referenceLabels = {
+    COMPARISON_SUPPORTED: pair('Comparison-supported.', '有對照支持。'),
+    TARGET_GUIDED: pair('Target-guided.', '依球路目標判斷。'),
+    PRELIMINARY: pair('Provisional focus for comparison.', '暫定觀察重點，待下次對照。'),
+  };
+
+  function formatRange([min, max], field, hand) {
+    const a = evidenceReading(min, field, hand);
+    if (min === max) return a;
+    const b = evidenceReading(max, field, hand);
+    return pair(a.en + ' to ' + b.en, a.zh + ' 至 ' + b.zh);
+  }
+
+  function outcomeGoal(target) {
+    if (!target) return null;
+    if (target.source === 'STRAIGHT_GOAL' && target.field === 'launch_dir') {
+      return pair('Next session, bring the start line within ±' + target.edge + '° of the target line.',
+        '下次練習，讓起飛方向回到目標線 ±' + target.edge + '° 內。');
+    }
+    if (target.source === 'STRAIGHT_GOAL') {
+      return pair('Next session, bring the measured spin axis within ±' + target.edge + '° for the straight-shot goal.',
+        '下次練習，讓實測旋轉軸回到直球目標 ±' + target.edge + '° 內。');
+    }
+    if (target.source === 'CLUB_SPEED_APEX_BAND') {
+      const edge = formatRange([target.minEdge, target.maxEdge], 'apex');
+      const lower = target.side < 0;
+      return pair('Next session, ' + (lower ? 'raise' : 'lower') + ' apex toward the '
+        + (lower ? 'lower' : 'upper') + ' edge of the selected height band (' + edge.en + ' at the recorded club speeds).',
+      '下次練習，將彈道最高點' + (lower ? '提高至接近所選高度區間的下限' : '降低至接近所選高度區間的上限')
+        + '（依本次桿頭速度，' + edge.zh + '）。');
+    }
+    if (target.source === 'LANDING_CORRIDOR') {
+      return pair('Next session, finish closer to the target line, inside the existing carry-adjusted landing corridor.',
+        '下次練習，讓落點更接近目標線，進入依飛行距離調整的既有落點範圍。');
+    }
+    return pair('Next session, bring carry distance closer to the selected goal of ' + target.edge + ' yd.',
+      '下次練習，讓飛行距離更接近所選的 ' + target.edge + ' 碼目標。');
+  }
+
   function playerFocus(result, item, hand) {
     const outcome = practiceOutcomes[item.dimension];
     const outcomeField = { carry: 'carry', height: 'apex', landing: 'offline', start: 'launch_dir', curve: 'spin_axis' }[item.dimension];
-    const fallback = pair('Next session, use the same club and target to compare ' + outcome.en + ' with this session.',
+    const goal = outcomeGoal(result?.method === 'TARGET_GUIDED' ? result.target : null);
+    const fallback = goal ?? pair('Next session, use the same club and target to compare ' + outcome.en + ' with this session.',
       '下次練習用同一支球桿和目標，比較' + outcome.zh + '是否改善。');
     const recommendations = (result?.recommendations ?? []).map(idea => {
+      if (idea.direction === 'TOWARD_START_GOAL') {
+        const face = evidenceReading(idea.face, 'face_angle', hand);
+        const launch = evidenceReading(idea.launch, 'launch_dir', hand);
+        const path = evidenceReading(idea.path, 'path', hand);
+        return {
+          direction: pair('Bring face direction closer to the intended start line', '讓桿面方向更接近預定起飛線'),
+          reason: join([referenceLabels.TARGET_GUIDED, pair(
+            'Shot ' + idea.exampleShot + ' recorded a local face angle of ' + face.en + ', club path ' + path.en
+              + ', and start direction ' + launch.en + '. The face and start point toward the miss.',
+            '第 ' + idea.exampleShot + ' 球的觸球位置桿面角為 ' + face.zh + '、桿路角為 ' + path.zh
+              + '、起飛方向為 ' + launch.zh + '。桿面與起飛方向都朝失誤側。')]),
+          objective: outcomeGoal(idea.goal) ?? fallback,
+        };
+      }
       const factor = idea.factor === 'contact' ? pair('strike location', '擊球位置') : impactLabels[idea.factor];
       const name = pair(factor.en.toLowerCase(), factor.zh);
       const direction = {
         INCREASE: pair('Increase ' + name.en, '提高' + name.zh),
         DECREASE: pair('Decrease ' + name.en, '降低' + name.zh),
-        TOWARD_REFERENCE: pair('Move ' + name.en + ' toward the on-goal reference', '讓' + name.zh + '接近達標球的參考值'),
+        TOWARD_REFERENCE: idea.kind === 'TARGET_GUIDED'
+          ? pair('Move ' + name.en + ' toward measured readings on shots closer to the goal', '參考較接近目標的球次，調整' + name.zh)
+          : pair('Move ' + name.en + ' toward the on-goal reference', '讓' + name.zh + '接近達標球的參考值'),
         STABILIZE: pair('Improve ' + name.en + ' consistency', '提高' + name.zh + '的一致性'),
         MONITOR: pair('Track ' + name.en + ' on the next comparable shots', '接下來記錄可比較球次的' + name.zh),
       }[idea.direction];
@@ -245,23 +301,29 @@
         ?? idea.example.readings.find(reading => idea.responsiveFields.includes(reading.field));
       const changed = new Set(idea.references.map(item => item.field));
       const example = linkedReadings(idea.example, hand, reading => changed.has(reading.field) || reading === response);
-      const reason = idea.provisional
-        ? join([pair('Provisional focus for comparison.', '暫定觀察重點，待下次對照。'), example])
-        : example;
+      const closer = idea.kind === 'TARGET_GUIDED' && result.coverage.betterMisses
+        ? pair('The comparison includes closer shots that still missed the goal.', '對照組包含較接近目標但仍未達標的球。') : null;
+      const reason = join([referenceLabels[idea.kind], closer, example].filter(Boolean));
       const objective = idea.provisional
         ? pair('Next session, check whether the same relationship repeats for ' + outcome.en + '.',
           '下次練習再確認' + outcome.zh + '是否重現相同的量測關聯。')
-        : pair('Next session, compare ' + outcome.en + ' alongside this observed reference (' + reference.en + ').',
+        : goal ?? pair('Next session, compare ' + outcome.en + ' alongside this observed reference (' + reference.en + ').',
           '下次練習對照' + outcome.zh + '及本次實測參考（' + reference.zh + '）。');
       return { direction, reason, objective };
     });
-    const caveat = recommendations.length && result?.uncertainty === 'COMPETING_FACTORS'
+    const caveat = recommendations.length && result?.supported.length > 1 && !result.primary
       ? pair('Several factors moved together. Use these comparisons to narrow the focus next session.',
         '多項因素同時變動，下次練習可用這些對照縮小改善範圍。') : null;
-    return { recommendations, fallback, caveat };
+    const fallbackLabel = result && !recommendations.length
+      ? pair('Ball-flight objective.', '球路改善目標。') : null;
+    return { recommendations, fallback, fallbackLabel, caveat };
   }
 
   const uncertaintyCopy = {
+    INCOMPATIBLE_LAUNCH: pair('Measured start direction is incompatible with the local-face and path envelope. Check the readings before attributing the miss.',
+      '實測起飛方向與觸球位置桿面角及桿路角可支持的範圍不相符。歸因前請核對讀值。'),
+    TARGET_GUIDED_ONLY: pair('There were too few comparable on-goal shots to establish a primary impact factor.',
+      '可比較的達標球不足，無法確定主要影響因素。'),
     NO_BASELINE: pair('A comparable affected-versus-baseline group was unavailable.', '缺少可比較的受影響球與基準球組。'),
     COMPETING_FACTORS: pair('Several factors changed together. These comparisons cannot isolate their contributions.',
       '多項因素同時改變，這些對照無法分辨各自的影響。'),
@@ -318,6 +380,35 @@
       observed.push(pair('Measured differences. No reliable paired delivery differences were available.',
         '量測差異。沒有可靠的成對擊球差異可供比較。'));
     }
+    const facts = result?.method === 'TARGET_GUIDED' ? result.target : null;
+    if (facts) {
+      const measured = join(facts.measurements.map(({ field, value }) => {
+        const shown = evidenceReading(value, field, hand), label = impactLabels[field];
+        return pair(label.en + ' ' + shown.en, label.zh + ' ' + shown.zh);
+      }), ', ', '、');
+      observed.push(pair('Target-guided measurements, shot ' + facts.exampleShot + ' · ' + measured.en + '.',
+        '目標引導量測，第 ' + facts.exampleShot + ' 球 · ' + measured.zh + '。'));
+      if (facts.ballSpeed) {
+        const speed = formatRange(facts.ballSpeed, 'ball_speed', hand);
+        notes.push(pair('Measured ball speed among these misses was ' + speed.en + '.',
+          '這些未達標球的實測球速為 ' + speed.zh + '。'));
+      }
+      if (facts.source === 'CLUB_SPEED_APEX_BAND' && facts.clubSpeed) {
+        const clubSpeed = formatRange(facts.clubSpeed, 'club_speed', hand);
+        notes.push(pair('The existing apex band uses club speed (' + clubSpeed.en + '). Ball speed is measurement context.',
+          '既有彈道最高點區間以桿頭速度（' + clubSpeed.zh + '）查表。球速是量測背景。'));
+      }
+    }
+    const incompatible = result?.incompatibleLaunch[0];
+    if (incompatible) {
+      const angles = join(['face', 'path', 'launch'].map((name, i) => {
+        const key = ['face_angle', 'path', 'launch_dir'][i], label = impactLabels[key];
+        const reading = evidenceReading(incompatible[name], key, hand);
+        return pair(label.en + ' ' + reading.en, label.zh + ' ' + reading.zh);
+      }), ', ', '、');
+      observed.push(pair('Incompatible directional readings, shot ' + incompatible.shot + ' · ' + angles.en + '.',
+        '方向讀值不相符，第 ' + incompatible.shot + ' 球 · ' + angles.zh + '。'));
+    }
     if (result?.supported.length) {
       const grouped = new Map();
       for (const candidate of result.factors.filter(item => item.comparisons.length)) {
@@ -341,6 +432,12 @@
       const measured = measurement(speedPair.readings.find(item => item.field === 'ball_speed').affected, 'ball_speed');
       notes.push(pair('Shot ' + speedPair.affectedShot + ' projects to ' + estimate.en + ' at the comparison transfer ratio. Its measured ball speed was ' + measured.en + '.',
         '以對照球的球速轉換比例估算，第 ' + speedPair.affectedShot + ' 球的球速為 ' + estimate.zh + '，實測為 ' + measured.zh + '。'));
+    }
+    if (result?.method === 'TARGET_GUIDED') {
+      notes.push(pair('Reference coverage: ' + result.coverage.successful + ' on-goal shots and '
+        + result.coverage.betterMisses + ' closer shots that still missed the goal.',
+      '參考球覆蓋範圍：' + result.coverage.successful + ' 球達標，' + result.coverage.betterMisses + ' 球較接近目標但仍未達標。'));
+      if (result.supported.length > 1) notes.push(uncertaintyCopy.COMPETING_FACTORS);
     }
     if (result) notes.push(pair('Comparison groups: ' + result.coverage.affected + ' affected shots and '
       + result.coverage.baseline + ' baseline shots.',

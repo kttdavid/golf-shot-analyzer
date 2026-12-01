@@ -2056,6 +2056,8 @@ function phase3bEvidence(decision){
  return window.Phase3B.evaluate(decision,outcomeInputs().map(({official,rows})=>({
   club:official.club,clubClass:cat(official.club),wedge:radCat(official.club)==='wedge',
   flightLimits:window.Phase3A.V1,lateralEvidence:window.Phase3A.lateralEvidence,
+  startBoundary:PATTERN_LIMITS.startDegrees,curveBoundary:PATTERN_LIMITS.spinAxisDegrees,
+  landingFraction:ACCURACY_LIMITS.landingFraction,strikeZone:strikeZone(official.club),
   evaluateConsistency,consistency:official.consistency,radiusReference:RADREF[radCat(official.club)],rows,
  })));
 }
@@ -2082,7 +2084,8 @@ function drawPhase3A(decision,duplicates=0){
    +card.player.recommendations.map(item=>'<div class="player-focus"><b>'+paired(item.direction)
     +'</b><p>'+paired(item.reason)+'</p><p class="mut">'+paired(item.objective)+'</p></div>').join('')
    +(card.player.caveat?'<p class="mut">'+paired(card.player.caveat)+'</p>':'')
-  :'<p class="mut">'+paired(card.player.fallback)+'</p>';
+  :'<p class="mut">'+(card.player.fallbackLabel?'<b>'+paired(card.player.fallbackLabel)+'</b> ':'')
+   +paired(card.player.fallback)+'</p>';
  $('weak').innerHTML=model.cards.length?model.cards.map(card=>
   '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
   +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'

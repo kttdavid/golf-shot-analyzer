@@ -96,3 +96,27 @@ E2 previously grouped Contact and Club Speed as unverified potential factors. Th
 | --- | --- | --- |
 | E2 Player View | Improve strike location consistency. Improve club speed consistency. | 提高擊球位置的一致性。提高桿頭速度的一致性。 |
 | E2 Technical Analysis | Primary Impact Factor: Not Determined. Several factors changed together. These comparisons cannot isolate their contributions. | 主要影響因素：尚未確定。多項因素同時改變，這些對照無法分辨各自的影響。 |
+
+## Patterns with few or zero on-goal shots
+
+Relative analysis prefers trusted comparable shots that met the actual goal. A usable comparison group needs two peers with a shared measured factor for repeated evidence. If a formal Phase 3A Pattern lacks that coverage, Phase 3B uses target-guided analysis. It keeps any on-goal peer and can supplement it with closer misses. The split uses the largest separation between adjacent resolved distances to the same goal that meets the existing Phase 3A meaningful-deviation scale and leaves enough distinct shots. Identical or resolution-overlapping outcomes do not create a better group. That group is labeled as closer misses. Target-guided comparisons cannot establish Primary.
+
+If no comparison supports a factor, the report still gives a directional flight objective where an approved goal exists. Apex uses the existing club and Club Speed table, indexed at the recorded speed, with measured Ball Speed shown as separate context. A more favorable launch and apex group must have comparable measured Ball Speed before attributing the difference to a delivery variable other than speed. Start uses the selected straight-shot goal and its existing ±0.5° start band. Landing uses the carry-adjusted corridor. These outcome references do not define ideal Dynamic Loft, Attack Angle, Face Angle or Club Path.
+
+A narrowly scoped no-peer recommendation can guide face direction for an existing formal straight-start pattern. The evaluated misses must have reliable Face Angle, Path, Launch Direction and complete strikes within the existing club strike reference. Launch must be meaningfully off the intended start, face and start must point to the same side, and the measured path must be inside the intended start band. The path condition limits competing explanations and supplies no universal ideal Club Path. The recommendation has no numeric Face Angle target. Draw and Fade intentions do not inherit this straight-start rule.
+
+### Directional magnitude screen
+
+The supplied TrackMan parameter explanation places launch closer to the local Face Angle than the club path under the usual horizontal relationship. The screening range extends from the face to the midpoint between face and path. That midpoint is the equal-distance boundary and supplies no fixed response coefficient. Reported decimal intervals expand the candidate envelope so plausible rounding can overlap. The screen is used for known non-wedge clubs when local face orientation is declared or the strike is known to be within the existing reference and the source does not declare a conflicting face convention. It withholds strong directional attribution for a measured start outside that envelope. With missing inputs or face-center readings on an off-center strike, the local start mechanism remains unverified. Independent, measured curvature evidence can still be assessed where it is compatible.
+
+The +4.5° face and +0.1° path with a +35° measured start fixture remains a measured conflict and gets a flight objective. It receives no supported directional association, Primary, or factor recommendation. The same interpretation holds when mirrored.
+
+| Session | Reference and recommendation type |
+| --- | --- |
+| Eight low misses, two successful height shots | Comparison-supported Dynamic Loft direction, using the on-goal shots. |
+| Nine low misses, one successful height shot | Provisional monitoring when the single comparison supports it, with no Primary. |
+| Ten low misses, with meaningful better/worse groups | Target-guided Dynamic Loft direction where resolved launch and apex move with loft at comparable Ball Speed. The better shots remain misses. |
+| Ten low misses with no meaningful variation or missing delivery | Ball-flight-only. Raise apex toward the existing 75 ft lower edge at 80 mph in the 7-Iron fixture. |
+| Ten meaningful right starts with a compatible straight-shot context | Target-guided face direction. Objective is the existing straight start band, with no numeric face target and no Primary. |
+
+No new numeric comparison window or instrument-accuracy setting is activated. A launch outside the model's applicability can leave a real relationship unresolved. The source envelope, rounding treatment, and use of empirical closer misses require real-session validation alongside the previous proposed windows.
