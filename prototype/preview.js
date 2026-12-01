@@ -22,38 +22,40 @@
   }
 
   function renderReport(target, report) {
-    target.append(withCopy("h3", report.main_problem));
-    const section = (label, entries) => {
-      if (!entries.length) return;
-      target.append(withCopy("h4", label));
-      const list = element("ul");
-      for (const copy of entries) list.append(withCopy("li", copy));
-      target.append(list);
-    };
-    section(pair("Verified evidence", "已核對的證據"), report.evidence);
-    const relationships = report.physics_interpretation.map(item => {
-      const compatible = item.level === "physics_compatible";
-      return pair((compatible ? "Physics-compatible. " : "Measured observation. ") + item.description.en,
-        (compatible ? "物理上相符。" : "實測觀察。") + item.description.zh);
-    });
-    section(pair("Physics interpretation", "球路物理解讀"), relationships);
-    if (report.improvement_focuses.length) {
-      target.append(withCopy("h4", pair("Improvement focuses", "改善重點")));
-      for (const item of report.improvement_focuses) {
-        target.append(withCopy("p", item.outcome, "ai-focus"));
-        if (item.recommendation) {
-          target.append(withCopy("p", pair("Comparison-supported. " + item.recommendation.en,
-            "有對照支持。" + item.recommendation.zh)));
-          const list = element("ul");
-          for (const copy of item.comparisons) list.append(withCopy("li", copy));
-          target.append(list);
-        }
+    const block = (parent, item, className) => {
+      parent.append(withCopy("p", item.copy, className));
+      if (item.citations.length) {
+        const list = element("ul", "ai-citations");
+        for (const cite of item.citations) list.append(withCopy("li", cite));
+        parent.append(list);
       }
+    };
+    const heading = label => {
+      target.append(withCopy("h4", label));
+    };
+    heading(pair("Your Ball Flight", "你的球路"));
+    block(target, report.main_problem);
+    heading(pair("What the Data Shows", "數據顯示什麼"));
+    for (const item of report.evidence) block(target, item);
+    for (const item of report.physics_interpretation) {
+      const label = item.level === "supported_association"
+        ? pair("Evidence-supported association", "有證據支持的關聯")
+        : pair("Plausible physical relationship", "可能的物理關聯");
+      target.append(withCopy("b", label, "ai-evidence-label"));
+      block(target, item);
     }
-    section(pair("Uncertainty", "不確定性"), report.uncertainties);
+    if (report.uncertainties.length) {
+      target.append(withCopy("b", pair("Uncertainty", "不確定性"), "ai-evidence-label"));
+      for (const item of report.uncertainties) block(target, item);
+    }
+    heading(pair("What to Improve", "改善重點"));
+    if (!report.improvement_focuses.length) {
+      target.append(withCopy("p", pair("No improvement focus from this sample.", "這組球目前沒有需要優先改善的項目。")));
+    }
+    for (const item of report.improvement_focuses) block(target, item, "ai-focus");
     if (report.next_session_goal) {
-      target.append(withCopy("h4", pair("Next session goal", "下次練習目標")),
-        withCopy("p", report.next_session_goal, "ai-goal"));
+      heading(pair("Next Session Goal", "下次練習目標"));
+      block(target, report.next_session_goal, "ai-goal");
     }
   }
 
@@ -77,7 +79,7 @@
     const original = element("div", "ai-original-report");
     const side = element("aside", "ai-side card");
     const existing = [...root.children].filter(node => node !== hero);
-    original.append(...existing);
+    original.append(withCopy("h2", pair("Rule-Based Report", "規則分析報告")), ...existing);
     grid.append(original, side);
     root.append(grid);
     side.append(withCopy("h2", pair("AI Analysis Preview", "AI 分析預覽")),

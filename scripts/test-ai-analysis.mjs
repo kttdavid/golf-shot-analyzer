@@ -3,11 +3,10 @@ import { createServer } from "node:http";
 import test from "node:test";
 import OpenAI from "openai";
 import { analyzeSession, createAnalysisEndpoint } from "../prototype/ai-analysis.mjs";
-import { buildCatalog } from "../prototype/catalog.mjs";
 import { MAX_BYTES, sessionSchema } from "../prototype/schema.mjs";
 
 const baseline = {
-  version: 1,
+  version: 2,
   context: { hand: "right", handicap: "mid", mode: "normal", shape: null, height: null,
     source_mode: "unknown", classification: "BOTH",
     benchmarks: { landing_fraction: 0.05, landing_pass: 0.7, carry_fraction: 0.05, goal_match: 0.7, start: 0.5, spin_axis: 1 } },
@@ -29,93 +28,193 @@ const baseline = {
     shape_goal: { target: null, matched: 0, eligible: 10, status: "not_requested" },
     height_goal: { target: null, matched: 0, eligible: 10, status: "not_requested" },
     accuracy: { on_target: 8, eligible: 10, verdict: "pass" },
-    repeatability: "MEANINGFUL_VARIATION", suspect_club_speed: [],
-  }],
-  priorities: [{
-    id: "p1", group: "g1", outcome: "carry", characteristic: "INTERMITTENT", band: "SEVERE",
-    shots: [1, 2], conflicting_shots: [],
-    comparisons: [1, 2].map(affected => ({ factor: "contact", affected, reference: affected + 3,
-      responses: ["ball_speed", "carry"], method: "RELATIVE" })),
-    recommendations: [{ factor: "contact", direction: "STABILIZE", kind: "COMPARISON_SUPPORTED", consistency: true }],
+    repeatability: "MEANINGFUL_VARIATION", suspect_club_speed: [], conflicting_launch: [],
   }],
 };
 const successful = output => ({ status: "completed", output_text: JSON.stringify(output) });
-const plan = (catalog, choose = {}) => ({
-  main_problem: catalog.priorities[0]?.id ?? null,
-  evidence: catalog.facts.filter(fact => fact.type === "shot_flight").slice(0, 2).map(fact => fact.id),
-  physics_interpretation: catalog.relationships.filter(item => item.level === "physics_compatible").slice(0, 1).map(item => item.id),
-  improvement_focuses: catalog.priorities.map(priority => ({
-    priority_id: priority.id, support_id: catalog.supports.find(item => item.priority === priority.id)?.id ?? null,
-  })),
-  uncertainties: [], next_session_goal: catalog.priorities[0]?.id ?? null, ...choose,
+const shot = (id, ...fields) => ({ kind: "shot", group: "g1", shot: id, fields });
+const fact = (kind, field) => field ? { kind, group: "g1", field } : { kind, group: "g1" };
+const statement = (en, zh, ...evidence) => ({ copy: { en, zh }, evidence });
+const report = ({
+  main_problem: statement("Most shots finished in play, with a few much shorter carries.", "大多數球落在目標區內，但有些球的飛行距離明顯較短。", fact("accuracy"), fact("consistency", "carry")),
+  evidence: [
+    statement("Compare the short shot with a more typical one: {{1}} versus {{2}}.",
+      "比較短球和較典型的一球：{{1}} 對照 {{2}}。",
+      shot(1, "carry", "ball_speed", "club_speed"), shot(4, "carry", "ball_speed", "club_speed")),
+  ],
+  physics_interpretation: [
+    { ...statement("The shorter carry came with lower ball speed at the same club speed. The strike-location contrast is consistent with reduced energy transfer.",
+      "飛行距離較短時，桿頭速度相同，球速卻較低。擊球位置的差異與能量轉移較少相符。",
+      shot(1, "impact_offset", "impact_height", "ball_speed", "club_speed", "carry"),
+      shot(4, "impact_offset", "impact_height", "ball_speed", "club_speed", "carry")),
+      factor: "contact", level: "supported_association" },
+  ],
+  improvement_focuses: [
+    { ...statement("Make the short misses less frequent by improving carry repeatability.", "提高飛行距離的重現性，減少明顯偏短的球。",
+      fact("consistency", "carry")), outcome: "carry" },
+  ],
+  uncertainties: [],
+  next_session_goal: {
+    ...statement("With the same club, reduce the largest carry deviation and check it against {{1}}.",
+      "使用同一支球桿，縮小飛行距離的最大偏差，並用 {{1}} 核對。", fact("benchmark", "carry_fraction")), outcome: "carry",
+  },
 });
-const mock = fn => ({ responses: { create: async options => {
-  const input = JSON.parse(options.input[1].content);
-  return successful(fn(input.catalog, options, input.session));
-} } });
-const analysis = (session, makePlan = catalog => plan(catalog)) => analyzeSession(session, { client: mock(makePlan), model: "test-model" });
+const mock = fn => ({ responses: { create: async options =>
+  successful(fn(JSON.parse(options.input[1].content), options)) } });
+const analysis = (session, makeReport = () => report) => analyzeSession(session, { client: mock(makeReport), model: "test-model" });
 
-test("binds checked shot facts, official outcomes, supported focus and both languages", async () => {
+test("passes model-written coaching through verified bilingual citations and official facts", async () => {
   const session = structuredClone(baseline);
-  assert.ok(sessionSchema.safeParse(session).success);
-  const report = await analysis(session, (catalog, request) => {
+  const result = await analysis(session, (data, request) => {
+    assert.deepEqual(data, session);
+    assert.equal(data.catalog, undefined);
+    assert.equal(data.priorities, undefined);
     assert.equal(request.model, "test-model");
     assert.equal(request.store, false);
     assert.equal(request.text.format.type, "json_schema");
     assert.equal(request.text.format.strict, true);
     assert.equal(request.text.format.schema.additionalProperties, false);
-    assert.match(request.input[0].content, /Normal shots may legitimately be Draw or Fade/);
-    return plan(catalog);
+    assert.match(request.input[0].content, /functional Normal Shot Draw or Fade/);
+    assert.match(request.input[0].content, /never type them/i);
+    return report;
   });
-  assert.match(report.evidence[0].en, /Shot 1.*Carry 198 yd/);
-  assert.match(report.evidence[0].zh, /第 1 球.*飛行距離 198 碼/);
-  assert.equal(report.physics_interpretation[0].level, "physics_compatible");
-  assert.match(report.improvement_focuses[0].recommendation.en, /strike location consistency/);
-  assert.equal(report.improvement_focuses[0].comparisons.length, 2);
-  assert.match(report.next_session_goal.en, /±5%/);
-  assert.deepEqual(session, baseline, "Prototype does not mutate the official data");
+  assert.match(result.evidence[0].copy.en, /Compare the short shot.*Shot 1.*Carry 198 yd.*Shot 4.*Carry 246 yd/);
+  assert.match(result.evidence[0].copy.zh, /第 1 球.*飛行距離 198 碼.*第 4 球.*飛行距離 246 碼/);
+  assert.equal(result.evidence[0].citations.length, 0);
+  assert.match(result.main_problem.citations[0].en, /PASS.*8\/10/);
+  assert.match(result.main_problem.citations[1].en, /FAIL.*Max deviation from mean 40\.2 yd/);
+  assert.equal(result.physics_interpretation[0].level, "supported_association");
+  assert.match(result.physics_interpretation[0].copy.en, /energy transfer/);
+  assert.match(result.next_session_goal.copy.en, /5%/);
+  assert.deepEqual(session, baseline);
 });
 
-test("rejects invented facts and prose and withholds unapproved factor focus", async () => {
-  await assert.rejects(analysis(baseline, catalog => plan(catalog, { evidence: ["Shot 900 carried 323"] })), { code: "invalid_model_report" });
-  await assert.rejects(analysis(baseline, catalog => plan(catalog, { unsolicited: "change your wrist" })), { code: "invalid_model_report" });
-  await assert.rejects(analysis(baseline, catalog => plan(catalog, { next_session_goal: "p2" })), { code: "invalid_model_report" });
-  const report = await analysis(baseline, catalog => plan(catalog, { improvement_focuses: [{ priority_id: "p1", support_id: "s999" }] }));
-  assert.equal(report.improvement_focuses[0].recommendation, null);
-  assert.match(report.uncertainties.at(-1).en, /did not support a factor-specific change/);
+test("blocks invented numbers, unknown shot refs, missing readings and mismatched citation markers", async () => {
+  const edits = [
+    response => { response.evidence[0].copy.en = "Shot 40 carried 333 yards."; },
+    response => { response.evidence[0].copy.zh = "第十球的飛行距離是三百碼。"; },
+    response => { response.evidence[0].copy.en = "That shot carried two hundred yards."; },
+    response => { response.evidence[0].evidence[0].shot = 59; },
+    response => { response.evidence[0].evidence[0].fields = ["swing_plane"]; },
+    response => { response.evidence[0].copy.zh = "短球值得比較：{{1}}。"; },
+    response => { response.improvement_focuses[0].evidence = [fact("coverage", "path")]; },
+    response => { response.next_session_goal.outcome = "landing"; },
+    response => { response.improvement_focuses = Array(3).fill(response.improvement_focuses[0]); },
+  ];
+  for (const edit of edits) {
+    const response = structuredClone(report);
+    edit(response);
+    await assert.rejects(analysis(baseline, () => response), { code: "invalid_model_report" });
+  }
 });
 
-test("no eligible priority means no focus or manufactured ball-flight goal", async () => {
+test("functional normal Draw can receive observations and no focus or goal", async () => {
   const session = structuredClone(baseline);
+  const group = session.groups[0];
+  group.shapes = { Draw: 10 };
+  group.accuracy.on_target = 10;
+  group.consistency.carry.status = "PASS";
   session.context.classification = "NEITHER";
-  session.priorities = [];
-  const report = await analysis(session);
-  assert.match(report.main_problem.en, /No improvement priority/);
-  assert.deepEqual(report.improvement_focuses, []);
-  assert.equal(report.next_session_goal, null);
+  for (const shot of group.shots) {
+    shot.shape = "Draw";
+    shot.landing = "on_target";
+  }
+  const result = await analysis(session, () => ({
+    main_problem: statement("The draw is serving your normal shot.", "Draw 小曲球符合你的慣用球路需求。", fact("shapes"), fact("accuracy")),
+    evidence: [statement("The ball curved back into the target corridor.", "球彎回目標區。", fact("accuracy"))],
+    physics_interpretation: [], improvement_focuses: [], uncertainties: [], next_session_goal: null,
+  }));
+  assert.deepEqual(result.improvement_focuses, []);
+  assert.equal(result.next_session_goal, null);
+  assert.match(result.main_problem.citations[0].en, /Draw × 10/);
 });
 
-test("indoor spin provenance, missing strike axis and flagged launch cannot promote an association", async () => {
+test("accepts a new low-flight interpretation without a selected height goal or rule-engine factor", async () => {
   const session = structuredClone(baseline);
-  session.context.source_mode = "trackman_indoor";
-  session.priorities[0].outcome = "landing";
-  session.priorities[0].comparisons.forEach(item => { item.responses = ["spin_axis"]; });
-  session.priorities[0].conflicting_shots = [1];
-  delete session.groups[0].shots[0].readings.impact_height;
-  const catalog = buildCatalog(session);
-  assert.equal(catalog.supports.length, 0);
-  assert.ok(catalog.relationships.every(item => item.level === "measured_observation"));
-  assert.ok(catalog.relationships.every(item => !item.copy.en.includes("High/low strike 0")));
-  const report = await analysis(session);
-  assert.match(report.uncertainties.map(item => item.en).join(" "), /Indoor TrackMan.*conflicting directional readings on shots 1/);
+  const group = session.groups[0];
+  group.shots[0].readings.dyn_loft = 6.5;
+  group.shots[0].readings.launch = 6;
+  group.shots[3].readings.dyn_loft = 12.5;
+  group.shots[3].readings.launch = 10.5;
+  group.consistency.apex = { status: "FAIL", method: "TOTAL_RANGE", count: 10, mean: 82, observed: 40, tolerance: 18 };
+  const refs = [shot(1, "dyn_loft", "launch", "apex", "height_band"), shot(4, "dyn_loft", "launch", "apex")];
+  const result = await analysis(session, () => ({
+    ...report,
+    physics_interpretation: [{ ...statement("Lower delivered loft coincided with lower launch and apex. Compare this relationship on more shots before drawing a conclusion.",
+      "較低的動態仰角伴隨較低的起飛仰角及彈道最高點。可再多比較幾球，再下結論。", ...refs),
+      factor: "dyn_loft", level: "supported_association" }],
+    improvement_focuses: [{ ...statement("Reduce the low-flight misses.", "減少彈道明顯偏低的球。", ...refs), outcome: "height" }],
+    next_session_goal: { ...statement("On the same club and target, track whether fewer shots finish below the speed-based apex band.",
+      "使用同一球桿和目標，記錄低於桿頭速度對應高度範圍的球是否減少。", ...refs), outcome: "height" },
+  }));
+  assert.equal(result.physics_interpretation[0].factor, "dyn_loft");
+  assert.equal(result.physics_interpretation[0].level, "supported_association");
+  assert.match(result.next_session_goal.citations[0].en, /Medium apex reference 78–100 ft/);
+  const rangeResponse = await analysis(session, () => ({ ...report,
+    evidence: [statement("The flight height varied more than the carry alone reveals.", "彈道高度有變化，從飛行距離看不出全部情況。", fact("consistency", "apex"))] }));
+  assert.match(rangeResponse.evidence[0].citations[0].en, /Max − min 40 ft \(limit 18 ft\)/);
 });
 
-test("invalid normal-shot intention and invalid comparison IDs never reach the model", async () => {
+test("keeps conflicting or calculated directional data preliminary and displays physical handedness", async () => {
+  const session = structuredClone(baseline);
+  session.context.hand = "left";
+  session.context.source_mode = "trackman_indoor";
+  session.groups[0].conflicting_launch = [1];
+  const response = structuredClone(report);
+  response.physics_interpretation = [{
+    ...statement("The reported tilt could be related to delivery, but the start readings conflict.",
+      "記錄的旋轉軸傾角可能與擊球有關，但起飛方向讀值不一致。",
+      shot(1, "face_angle", "spin_axis", "launch_dir", "offline"), shot(4, "face_angle", "spin_axis")),
+    factor: "face_angle", level: "supported_association",
+  }];
+  response.uncertainties = [statement("Strike-axis coverage limits the comparison.", "擊球位置數據的涵蓋率限制了對照。", shot(1, "impact_height"))];
+  delete session.groups[0].shots[0].readings.impact_height;
+  const result = await analysis(session, () => response);
+  const interpretation = result.physics_interpretation[0];
+  assert.equal(interpretation.level, "plausible_relationship");
+  assert.match(interpretation.citations[0].en, /readings conflict.*may be calculated.*Landing offset 27 yd/);
+  assert.match(result.uncertainties[0].citations[0].zh, /未記錄/);
+});
+
+test("four relevant measurements on different shots do not equal paired evidence", async () => {
+  const response = structuredClone(report);
+  const item = response.physics_interpretation[0];
+  item.evidence = [shot(1, "impact_offset", "ball_speed"), shot(2, "impact_offset"), shot(4, "ball_speed")];
+  assert.equal((await analysis(baseline, () => response)).physics_interpretation[0].level, "plausible_relationship");
+  item.evidence.shift();
+  await assert.rejects(analysis(baseline, () => response), { code: "invalid_model_report" });
+});
+
+test("allows two separately grounded outcomes and preserves official direction when mirrored", async () => {
+  const session = structuredClone(baseline);
+  const group = session.groups[0];
+  session.context.hand = "left";
+  group.shots.slice(0, 8).forEach(shot => {
+    shot.readings.offline = -27;
+    shot.landing = "miss";
+  });
+  group.accuracy = { on_target: 2, eligible: 10, verdict: "fail" };
+  group.patterns = [{ outcome: "landing", variant: -1, shots: [1, 2, 3, 4, 5, 6, 7, 8], count: 8, eligible: 10 }];
+  const result = await analysis(session, () => ({
+    ...report,
+    evidence: [statement("Most shots finished to the right: {{1}}.", "大多數球落在右側：{{1}}。", fact("pattern", "landing"))],
+    improvement_focuses: [
+      { ...statement("Bring right-side finishes closer to the target corridor.", "讓偏右落點靠近目標區。", fact("pattern", "landing")),
+        outcome: "landing" },
+      ...report.improvement_focuses,
+    ],
+  }));
+  assert.match(result.evidence[0].copy.en, /Right side.*8\/10/);
+  assert.match(result.evidence[0].copy.zh, /偏右/);
+  assert.equal(result.improvement_focuses.length, 2);
+});
+
+test("invalid normal-shot intention and invalid flag IDs never reach the model", async () => {
   const session = structuredClone(baseline);
   session.context.shape = "Straight";
   await assert.rejects(analysis(session, () => assert.fail("Unexpected API call")), { code: "invalid_session" });
   session.context.shape = null;
-  session.priorities[0].comparisons[0].reference = 59;
+  session.groups[0].conflicting_launch = [59];
   await assert.rejects(analysis(session, () => assert.fail("Unexpected API call")), { code: "invalid_session" });
 });
 
@@ -151,18 +250,18 @@ test("official SDK sends a Responses request and mock transport returns a valida
     assert.match(String(url), /\/v1\/responses$/);
     const request = JSON.parse(options.body);
     assert.equal(request.store, false);
-    const data = JSON.parse(request.input[1].content);
+    assert.ok(sessionSchema.safeParse(JSON.parse(request.input[1].content)).success);
     const specification = request.text.format;
     assert.equal(specification.name, "ai_golf_analyst_preview");
     requested = true;
     return Response.json({ id: "resp_mock", object: "response", status: "completed", output: [{
-      type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(plan(data.catalog)), annotations: [] }],
+      type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(report), annotations: [] }],
     }] });
   } });
   const url = await httpTest(t, { client, model: "gpt-4.1-mini" });
   const response = await post(url, baseline, { origin: new URL(url).origin });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.match((await response.json()).evidence[0].en, /Shot 1.*198 yd/);
+  assert.match((await response.json()).evidence[0].copy.en, /Shot 1.*198 yd/);
   assert.ok(requested);
 });
