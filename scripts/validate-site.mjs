@@ -81,7 +81,9 @@ assert.match(summary.nodeValue, /彎曲方向或幅度.*中彈道.*一球明顯�
 const shotModel = await readFile(path.join(root, "public", "shot-model.js"), "utf8");
 
 const { default: deployedWorker } = await import("data:text/javascript;base64," + Buffer.from(worker).toString("base64"));
-const servedAssets = {"/":html,"/app.js":app,"/shot-model.js":shotModel,"/i18n.js":i18n,"/styles.css":styles};
+const phase3aAssets = Object.fromEntries(await Promise.all(["phase3a.js", "phase3a-report.js"].map(async name =>
+  ["/" + name, await readFile(path.join(root, "public", name), "utf8")])));
+const servedAssets = {...phase3aAssets,"/":html,"/app.js":app,"/shot-model.js":shotModel,"/i18n.js":i18n,"/styles.css":styles};
 for (const [route, expected] of Object.entries(servedAssets)) {
   const response = await deployedWorker.fetch(new Request("https://test.invalid" + route));
   assert.equal(response.status, 200, "Worker serves " + route);
@@ -105,14 +107,15 @@ assert.doesNotMatch(shotModel, /other flight-height results/);
 assert.match(shotModel, /function eventDependency\(type,items,shots,options\)/);
 assert.match(shotModel, /function eventBaselineStable\(type,items,shots,options\)/);
 assert.match(worker, /\/shot-model\.js/);
-assert.match(app, /const data=deterministicReport\(\)/);
+assert.match(app, /const decision=phase3aDecision\(\)/);
+assert.match(app, /drawPhase3A\(decision,duplicates\)/);
 assert.match(app, /function outcomeSummary\(shots,club,consistency\)/);
 assert.match(shotModel, /function evaluateConsistency\(/);
 assert.doesNotMatch(app, /Measured outcome checks/);
 assert.doesNotMatch(app, /function drawOutcomeChecks\(\)/);
 assert.match(app, /Why it matters here:<\/b>/);
-assert.match(html, /What may be causing your ball flight/);
-assert.match(html, /See the evidence behind each practice priority\./);
+assert.match(html, /Ball-flight assessments/);
+assert.match(html, /See official consistency checks/);
 assert.doesNotMatch(html, /We traced each ball-flight priority back/);
 assert.doesNotMatch(html, /Why this is happening/);
 assert.match(styles, /\.factor-priority\{/);

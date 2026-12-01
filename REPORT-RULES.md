@@ -26,49 +26,47 @@ The version 3 evaluator uses every valid reading for that club and metric. Fligh
 
 Unusual shots count toward consistency. A recorded club-speed reading flagged for review counts in the report’s consistency verdict. The existing diagnosis can set the speed aside for its comparisons. Strike distance requires both strike coordinates on a shot. Practice priority selection continues to apply the existing recurrence and relevance rules.
 
-## Phase 3 design contract
+## Phase 3A outcome priorities (V1)
 
-Phase 3 consumes the Phase 1 Ball Flight Pattern, Goal Match and Accuracy results, applicable Performance reference comparisons, and the Phase 2 Consistency results. Accuracy and Performance are evidence dimensions. The finding type has exactly two values, `PATTERN_PROBLEM` and `CONSISTENCY_PROBLEM`. A Phase 1 assessment can flag a goal mismatch or an accuracy failure even when the evidence falls short of the Phase 3 recurrence rule.
+The live report evaluates **Landing Accuracy**, **Ball-Flight Consistency**, and **Goal Match** independently. Pattern describes the observed shape using the Phase 1 classifier. Landing and shape-goal results retain their Phase 1 gates. Height reference still comes from the existing club and Club Speed table. Phase 2 geometry and delivery consistency readings remain available as measurements.
 
-The planned flow is **assessments → findings → priority selection → report and coaching**. Replace eligibility checks embedded in `rowPriority` and `outcomePriorities` with a classifier that accepts structured assessment data and returns findings and the session classification. The priority selector consumes the findings. The practice-plan renderer uses the selected priorities and their evidence for player-facing explanations.
+### Findings and observations
 
-### Classify findings
+A `PATTERN_PROBLEM` requires the same undesirable outcome on strictly more than 70% of eligible shots. Use `10 × matching shots > 7 × eligible shots` with the applicable assessment coverage. Count left and right landing misses separately. Count each off-goal shape separately. Height uses the selected goal and the applicable Club Speed reference. Formal short carry requires a justified carry target. The current setup collects shape and height goals and has no carry target input.
 
-Evaluate comparable shots within the same club and intended outcome or reference. For a `PATTERN_PROBLEM`, count valid, eligible shots with the **same undesirable outcome**. Apply the relevant assessment’s data coverage requirements, then require strictly more than 70% of eligible shots to show that outcome. Use `10 × matchingShots > 7 × eligibleShots` so exactly 7 of 10 fails the gate and 8 of 10 passes. The denominator includes every valid shot assessed against that reference, including shots that achieved the intended result. Record valid and total counts so missing readings are visible.
+Every official Phase 2 `FAIL` yields a `CONSISTENCY_PROBLEM` for its metric. Flight Height uses Max − Min. The other configured metrics retain Mean ± Tolerance. All valid readings from accepted shots remain in those calculations. Diagnostic baselines and declared suspect readings affect only Phase 3 evidence eligibility. Phase 3 keeps observations separate, so `NEITHER` can coexist with an eligible improvement priority.
 
-| Observable outcome | Evidence and reference |
-| --- | --- |
-| Same-side target misses | Count left and right misses independently using Phase 1 landing Accuracy and the applicable target corridor. |
-| Undesirable ball-flight shape | Compare each Phase 1 shot shape with the intended shape or an applicable shape reference. Count each recurring unwanted shape individually, so a mix of hooks and slices cannot qualify as one pattern. |
-| Launch or flight repeatedly too low or too high | Use a reference appropriate to the measured quantity and shot intent. Count low and high outcomes independently. |
-| Carry repeatedly too short | Use an explicit intended carry or a justified personal or club-specific carry target. Carry variation about the session mean supplies consistency evidence. |
+### V1 materiality and diagnostic baselines
 
-For each Phase 2 consistency verdict of `FAIL`, emit a `CONSISTENCY_PROBLEM` for that metric and scope. Use its existing inclusive benchmark, including Max − Min for Flight Height and Mean ± Tolerance for other metrics, with all valid readings. `PASS` and `INSUFFICIENT_DATA` do not generate a finding for that assessment. Pattern recurrence applies only to Pattern Problems.
+These are product policy thresholds for distinguishing outcome deviations. They are separate from official Phase 1 and Phase 2 limits and apply across club and player levels. Thresholds are inclusive. Fractional magnitude uses the applicable shot or reference as shown.
 
-Each finding records its type, club and intent/reference scope, observable outcome or metric, benchmark, and supporting measurements. Pattern evidence includes the repeated outcome, counts, and supporting shot IDs. Consistency evidence includes the Phase 2 method, observed spread, and tolerance. Derive the session classification from the presence of confirmed findings across scopes. The four results are `PATTERN_PROBLEM`, `CONSISTENCY_PROBLEM`, `BOTH`, and `NEITHER`. Keep assessment coverage alongside the classification so `NEITHER` can also describe a session with insufficient evidence.
+| Outcome | Excess measured from | Meaningful | Severe |
+| --- | --- | --- | --- |
+| Carry | Justified target or the group's median carry | Greater of 5 yd or 5% of reference | Greater of 12 yd or 10% |
+| Landing | The edge of the shot's ±5% carry corridor | Greater of 1 yd or 1% of carry | Greater of 5 yd or 5% |
+| Start direction | The Phase 1 neutral ±0.5° boundary when Straight is selected | 1° | 3° |
+| Curvature | The Phase 1 neutral ±1° spin axis boundary when Straight is selected, with independent same-shot lateral evidence | 3° | 8° |
+| Height | The adverse edge of the selected flight band, or a diagnostic median if the same shot has a consequential short carry | Greater of 6 ft or 10% of reference | Greater of 12 ft or 20% |
 
-### Select priorities
+For example, a 7 Iron at 80 mph has a 75–100 ft medium band. Its low-side severity limits are 7.5 and 15 ft below the 75 ft edge. A 67.5 ft shot is meaningful and a 60 ft shot is severe. The median of stable comparison shots has a separate role. A height observation without a goal can support the associated short-carry evidence.
 
-Use confirmed Pattern and Consistency findings as the candidate pool. Rank actionable improvement focuses by relevance to the intended outcome, measured severity, recurrence, and evidence quality. Use a stable tie-breaker and select zero to two priorities. Club-delivery and contact measurements can support the explanation for an observable problem. Each priority must trace to one or more confirmed findings.
+For each club and outcome, start at the applicable target or all-eligible median. Separate meaningful misses and retain admissible baseline shots. Verify the subset with the applicable consistency or corridor rule. Recompute the median once and require identical baseline membership. Require at least the metric minimum and 70% of all shots in scope to call the baseline sufficient. One miss is isolated. Two through `floor(30% × scope size)` are intermittent. A stable subgroup with at least 60% of the scope can support a general consistency focus when it falls short of the 70% baseline. When material deviations occur without a stable subgroup, use broad inconsistency. Same-outcome Pattern recurrence is a separate determination.
 
-Group findings by the same underlying observable improvement focus before taking the top two. For example, consistently low flight and excessive flight-height variation can support one height priority for the same club and goal. Shape and landing findings can share a priority when the shot-level evidence supports one improvement focus. A shared measurement or overlap in shot IDs alone is insufficient to merge distinct problems, such as short carry and same-side misses. Keep the underlying findings available in the report even when a single priority covers them.
+### Repeatability
 
-### Acceptance cases for implementation
+Require paired Start Direction and Spin Axis on at least seven shots and at least 70% of the club group. Reuse Phase 1 neutral and signed start/curve bins. Compare bins with at least two shots and 20% of eligible shots each. Within a bin, check deterministic tails of the same minimum size for angular magnitude differences, including boundary ties without assigning the same shot to both tails.
 
-| Case | Expected result |
-| --- | --- |
-| Exactly 7 of 10, then 8 of 10, show the same referenced miss | The first misses the Pattern gate. The second passes it. |
-| Eight of 10 miss, four left and four right | No same-side Pattern Problem. Any Consistency Problem comes from the Phase 2 verdict. |
-| A tight cluster stays short of a justified carry target | Pattern Problem with passing carry consistency. The same readings without an applicable carry reference supply only descriptive or consistency evidence. |
-| One valid unusual shot makes Flight Height or another metric fail | Consistency Problem with the shot included. A consistency failure alone need not earn a priority. |
-| Referenced directional misses recur and flight height exceeds its range limit | Session classification is `BOTH`, with separate findings for direction and height. |
-| Assessable shots meet their references and pass consistency | Session classification is `NEITHER`, with zero practice priorities. |
-| An assessment has insufficient eligible readings | Record the coverage gap and emit no finding for that assessment. |
-| Two findings support one observable focus, with another independent problem present | Retain all findings and return at most two distinct priorities. |
+Require a median start-direction gap of at least 2° or a median spin-axis gap of at least 6°. Independently corroborate the separation with at least two same-shot lateral readings per group and a median signed lateral gap of at least 5% of median carry among corroborating shots. Use comparable sources within each comparison. A properly declared tracked Curve supplies direct displacement from the initial launch line. The alternate route proxy is `offline − carry × tan(start direction)` in yards, with Start Direction converted to radians and Carry and Offline from that shot. A modeled endpoint declared in the CSV does not corroborate the angular readings. The proxy estimates start-to-landing bend. There is no official Spin Axis consistency tolerance.
 
-Keep the existing Phase 1 and Phase 2 assessment regressions. During Phase 3 implementation, verify any changed practice priorities against the new findings and recurrence gate.
+Optional CSV columns are `curve_yd`, `curve_yds`, `curve_ft`, or `curve_m`, or `curve` with `curve_unit` of `yd`, `ft`, or `m`. Signed numbers use physical right positive and left negative, with `L` and `R` suffixes also accepted. To use Curve as direct evidence, declare `curve_source=measured` or `tracked` and `curve_reference=initial_launch_line` or `launch_line`. These fields state the export's provenance. Conflicting Curve aliases are withheld from direct corroboration. An `offline_source` of modeled, estimated, derived, or calculated disqualifies it as proxy evidence. `suspect_fields` accepts a semicolon- or pipe-separated list of flagged ball-flight measurement columns. Legacy files can run without any of these columns. With sufficient angular readings and inadequate corroboration, report angular separation descriptively.
 
-## Existing practice rules before Phase 3
+### Priority and report
+
+Select up to two eligible observable outcomes. Accept measured meaningful or severe outcomes, eligible goal mismatches, and independently corroborated repeatability. Use the same signed shots to group linked Start Direction, Curvature, goal mismatch, and Landing evidence. Keep a separately supported flight-path problem visible when landing alone does not describe it. Keep unrelated carry and direction outcomes distinct. The ranking is consequence band, explicit goal relevance, recurrence fraction, then fixed outcome and club order. Use carry before landing for an otherwise tied display order. When the first two would exclude every eligible explicit goal, reserve the second slot for the highest-ranked eligible goal. Retain unselected observations and official results elsewhere in the report.
+
+Generate both report languages from the same decision. Each selected card shows measured evidence and **Primary Impact Factor: Not Determined**. Phase 3B attribution, swing geometry diagnosis, practice instructions, and drills are outside this report. The existing legacy report path remains a regression reference during the migration.
+
+## Historical practice rules before Phase 3A
 
 | 項目 | 練習條件 |
 | --- | --- |
@@ -78,13 +76,13 @@ Keep the existing Phase 1 and Phase 2 assessment regressions. During Phase 3 imp
 | 彈道高度 | 練習清單沿用原有的高度跨度與重複性條件。穩定度取至少五筆有效最高點的最大值減最小值，範圍等於或小於程度上限即通過。高度目標另外依至少三筆可分類且至少一半球有資料，按 70% 達成率判斷。 |
 | 擊球品質 | 至少五球及至少半數有擊球點資料。桿速接近平常、擊球點離中心至少 10 mm，而且球速、carry、擊球效率至少有兩項下降，需要有多球重複出現這樣的損失或多球偏離同一側的擊球區。 |
 
-## 再比較可能原因
+## 舊版原因分析
 
 - **方向**比較明顯失誤與進區球。依同球的起飛角度、旋轉軸與落點，估計起飛與彎曲各自對偏離的影響。Face to path、桿面角和 D-plane 只在與這些球路結果相符時支持原因。左右兩側各有足夠例子時，可以解釋兩種偏差。接觸位置要有相近桿面與路徑、不同擊球點和旋轉軸的對照。讀值方向相反而且擊球點偏離參考區時，報告提示複核。
 - **高度與距離**先找相近球速或桿速的可比較球，核對動態仰角、擊球點、入射角、最低點及對應的起飛、轉速或擊球效率。兩組獨立對照可以支持量測線索。可用對照少時，報告將可用的單組比較或多次超出球桿參考的最低點標為初步線索。低飛單球先檢查垂直擊球點，再檢查動態仰角與 Spin Loft。
 - **資料品質**匯入時辨認欄名與單位、保留空白資料為缺值、核對可疑桿速，左手用相同規則判斷後以實際方向顯示。未確認桿種仍可判斷落點與 carry。球桿專屬的參考範圍需要已知桿種。
 
-## 一份練習清單
+## 舊版練習清單
 
 摘要、**What to work on**、原因區、下次練習都從最終清單產生。清單最多兩項，同一球桿的同一主要因素可連到多個結果，仍只占一項。每項原因卡可放多個有證據的因素。只有球路證據時，原因區會請使用者補充可比較的桿頭讀數。其他量測留在詳細區。
 
@@ -92,4 +90,4 @@ Keep the existing Phase 1 and Phase 2 assessment regressions. During Phase 3 imp
 
 ## 發版檢查
 
-`npm run check` 會先執行完整的報告驗收，再產生並驗證部署檔。驗收使用七份 CSV 和左右手鏡像、順序變更、缺值、重複列、邊界球、指定球形與量測矛盾等變體。第一階段另外交叉驗證桿種、程度、指定球形和慣用手，並測試落點、球形與目標達成彼此獨立的情況。每份 CSV 報告都驗證練習區、原因區及下次練習的項目和順序。資料檔只供本機測試，部署檔只包含網站資產。
+`npm run check` 會先執行完整的報告驗收，再產生並驗證部署檔。驗收使用七份 CSV 和左右手鏡像、順序變更、缺值、重複列、邊界球、指定球形與量測矛盾等變體。第一階段另外交叉驗證桿種、程度、指定球形和慣用手，並測試落點、球形與目標達成彼此獨立的情況。舊版報告測試仍驗證原本的行為。第三階段 A 另外驗證診斷基準、嚴重程度邊界、球路重現性、優先排序和雙語報告。資料檔只供本機測試，部署檔只包含網站資產。

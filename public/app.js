@@ -52,6 +52,24 @@ function csvMeasurement(field,value){
   const sign=suffix&&CSV_DIRECTIONS[field]?.[suffix[2].toUpperCase()];
   return sign==null?null:Number(suffix[1])*sign;
 }
+const CURVE_UNITS = { curve: null, curve_yd: 'yd', curve_yds: 'yd', curve_ft: 'ft', curve_m: 'm' };
+const BALL_OUTCOME_FIELDS = ['carry', 'offline', 'launch_dir', 'spin_axis', 'apex', 'curve'];
+function importCurve(raw) {
+  const scales = { yd: 1, ft: 1 / 3, m: 1 / .9144 };
+  const readings = Object.entries(CURVE_UNITS).flatMap(([field, knownUnit]) => {
+    const unit = knownUnit ?? raw.curve_unit?.toLowerCase();
+    const scale = scales[unit];
+    const rawValue = raw[field] ?? '';
+    const suffix = rawValue.match(/^(\d+(?:\.\d+)?)\s*([LR])$/i);
+    const magnitude = suffix ? Number(suffix[1]) * (suffix[2].toUpperCase() === 'L' ? -1 : 1) : num(rawValue);
+    return Number.isFinite(scale) && Number.isFinite(magnitude) ? [magnitude * scale] : [];
+  });
+  const source = String(raw.curve_source || '').toLowerCase();
+  const convention = String(raw.curve_reference || '').toLowerCase();
+  const tracked = ['measured', 'tracked'].includes(source) && ['initial_launch_line', 'launch_line'].includes(convention);
+  const curveConflict = readings.some(value => Math.abs(value - readings[0]) > 1e-10);
+  return { curve: readings[0] ?? null, curveSource: tracked ? 'tracked' : 'unverified', curveConflict };
+}
 function parseCsv(text){
   const lines=String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(lines.length<2)throw new Error('The CSV needs a header row and at least one shot.');
   const mapped=csvLine(lines[0]).map(csvKey).map(csvField),rows=[];
@@ -61,6 +79,11 @@ function parseCsv(text){
       if(!raw[header])raw[header]=cells[index]??'';
     });
     const shot={club:normClub(raw.club||'')||'Unknown',shot_no:num(raw.shot_no)??n};
+    Object.assign(shot, importCurve(raw));
+    shot.offlineSource = ['modeled', 'modelled', 'estimated', 'derived', 'calculated'].includes(
+      String(raw.offline_source || '').toLowerCase()) ? 'modeled' : null;
+    shot.untrusted = String(raw.suspect_fields || '').split(/[;|]/).map(csvKey).map(csvField)
+      .map(field => Object.hasOwn(CURVE_UNITS, field) ? 'curve' : field).filter(field => BALL_OUTCOME_FIELDS.includes(field));
     for(const field of SHOT_FIELDS)shot[field]=csvMeasurement(field,raw[field]??'');
     const sideFeet=num(raw.side_ft)??num(raw.offline_ft);
     if(shot.offline==null&&sideFeet!=null)shot.offline=sideFeet/3;
@@ -102,7 +125,7 @@ function prepareShots(rows){
   fixHand(shot);
   const values=SHOT_FIELDS.map(field=>shot[field]);
   if(values.filter(value=>value!=null).length>=4){
-   const signature=JSON.stringify([shot.club,...values]);
+   const signature=JSON.stringify([shot.club,...values,shot.curve,shot.curveSource,shot.curveConflict,shot.offlineSource,shot.untrusted]);
    if(seen.has(signature))continue;
    seen.add(signature);
   }
@@ -118,11 +141,10 @@ $('go').onclick=async()=>{
     const {shots,duplicates}=prepareShots(csvShots);
     if(!shots.length)throw new Error('No shot data was found in the CSV.');
     $('ltxt').textContent='Analyzing '+shots.length+' shots\u2026';
-    knowledge(shots);
-    await revealSteps(thinkSteps());
-    const data=deterministicReport();
-    if(duplicates)data.limits.push('Duplicate shot rows removed: '+duplicates+'.');
-    draw(data);(window.LANG_GET&&LANG_GET()==='zh'?window.__zhDeco($('p2')):decorate($('p2')));show('p2');
+    knowledge(shots,{outcomesOnly:true});
+    await revealSteps(phase3aSteps());
+    const decision=phase3aDecision();
+    drawPhase3A(decision,duplicates);(window.LANG_GET&&LANG_GET()==='zh'?window.__zhDeco($('p2')):decorate($('p2')));show('p2');
   }catch(e){
     show('p1');
     const m=$('err');m.textContent='Couldn’t analyze: '+(e&&e.message?e.message:'unknown error')+' Please try again.';m.classList.remove('hide');
@@ -751,11 +773,11 @@ document.querySelectorAll('.lv2').forEach(g=>g.querySelectorAll('button').forEac
  if(k==='hand')hand=nv;if(k==='club')club=nv;if(k==='mode')mode=nv;if(k==='shape')shape=nv;if(k==='traj')traj=nv;
  if(k==='mode'){$('adv').classList.toggle('hide',v!=='specific');if(v!=='specific'){shape=null;traj=null;document.querySelectorAll('#adv button').forEach(x=>x.setAttribute('aria-pressed','false'))}}
  render()}));
-function analyzeReadings(shots,measuredShots=shots){
+function analyzeReadings(shots,measuredShots=shots,{outcomesOnly=false}={}){
  SHOTS=shots.map(shot=>({
   ...shot,smash:num(shot.smash)??(num(shot.ball_speed)>0&&num(shot.club_speed)>0?shot.ball_speed/shot.club_speed:null),
  }));
- AV=availInfo();CALC=analyze(SHOTS,measuredShots===shots?SHOTS:measuredShots);const eventLimits=THR[level]||THR.mid;SHOT_ANALYSIS=window.ShotModel?window.ShotModel.analyzeSession(SHOTS,{heightRangeLimitYd:CONSISTENCY_RULES.heightRangeToleranceYd[level]??CONSISTENCY_RULES.heightRangeToleranceYd.unk,startLimitDeg:eventLimits.face,curveLimitDeg:eventLimits.f2p,strikeZone}):[];BR=bridge();
+ AV=availInfo();CALC=analyze(SHOTS,measuredShots===shots?SHOTS:measuredShots);const eventLimits=THR[level]||THR.mid;SHOT_ANALYSIS=!outcomesOnly&&window.ShotModel?window.ShotModel.analyzeSession(SHOTS,{heightRangeLimitYd:CONSISTENCY_RULES.heightRangeToleranceYd[level]??CONSISTENCY_RULES.heightRangeToleranceYd.unk,startLimitDeg:eventLimits.face,curveLimitDeg:eventLimits.f2p,strikeZone}):[];BR=outcomesOnly?[]:bridge();
  CALC.forEach(c=>{const ap=c.apex_vs_range,n=ap.low+ap.medium+ap.high;if(mode==='specific'&&traj&&n)c.intended_trajectory_match_pct=Math.round(100*ap[{low:'low',mid:'medium',high:'high'}[traj]]/n)});
 }
 function assessReadings(shots){
@@ -788,14 +810,14 @@ function assessReadings(shots){
  return flags.filter(flag=>vals(groups.get(flag.club).map(({shot})=>shot),'club_speed').length
   -flags.filter(candidate=>candidate.club===flag.club).length>=7);
 }
-function knowledge(shots){
+function knowledge(shots,options){
  rawShots=applySelectedClub(shots);
  const flags=assessReadings(rawShots);
  readingFlags=[];
- if(!flags.length){analyzeReadings(rawShots);return}
+ if(!flags.length){analyzeReadings(rawShots,rawShots,options);return}
  const excluded=new Set(flags.map(flag=>flag.index));
  analyzeReadings(rawShots.map((shot,index)=>excluded.has(index)
-  ?{...shot,club_speed:null,smash:null}:{...shot}),rawShots);
+  ?{...shot,club_speed:null,smash:null}:{...shot}),rawShots,options);
  readingFlags=flags.map(flag=>{
   const group=CALC.find(club=>club.club===String(flag.club||'Unknown').trim());
   return {...flag,rawVariation:group.consistency.club_speed.maxDeviation,trustedVariation:r1(group.diagnosticSpeed.maxDeviation)};
@@ -1813,7 +1835,7 @@ function deterministicReport(){
   notable,limits,readingFlags,clubs:[],consistency:CALC.map(group=>({club:group.club,metrics:group.consistency}))};
 }
 window.__deterministicReport=deterministicReport;
-function fixHand(s){if(hand!=='left')return;['launch_dir','spin_axis','offline','face_angle','path','f2p','swing_dir','d_plane_tilt'].forEach(k=>{const v=num(s[k]);if(v!=null)s[k]=-v})}
+function fixHand(s){if(hand!=='left')return;['launch_dir','spin_axis','offline','face_angle','path','f2p','swing_dir','d_plane_tilt','curve'].forEach(k=>{const v=num(s[k]);if(v!=null)s[k]=-v})}
 function dataGap(){if(!BR.length)return['no usable shot data'];const g=[];BR.forEach(b=>{const p=BR.length>1?b.club+': ':'';if(b.shots<5)g.push(p+'only '+b.shots+' shots');if(b.missing&&b.missing.length)g.push(p+'could not check '+b.missing.join(', ').toLowerCase());if(mode==='specific'&&shape&&!b.rows.some(row=>row.targetShape))g.push(p+'could not confirm the selected shot shape');if(mode==='specific'&&traj&&!b.rows.some(row=>row.heightAssessment?.target))g.push(p+'could not check the selected height goal')});return g}
 function normClub(c){c=String(c||'').trim();if(!c)return c;const l=c.toLowerCase().replace(/[-_]/g,' ').replace(/\s+/g,' ').trim();if(/^(1w|1 wood|1wood)$/.test(l))return'Driver';
  let m=l.match(/^(\d)\s*(?:i|iron)$/)||l.match(/^iron\s*(\d)$/);if(m)return m[1]+' Iron';
@@ -1902,7 +1924,7 @@ function heightChart(shots){
   return '<svg viewBox="0 0 '+width+' '+height+'" style="width:100%;max-width:420px;display:block;margin:8px auto 0" role="img" aria-label="Side view of ball flight">'+band+axes+curves+'</svg>'+
     '<p class="mut" style="text-align:center;font-size:13px;margin:6px 0">Solid lines illustrate each shot using its peak height and carry. The green shade marks the medium-flight range at your average club speed.</p>';
 }
-function flightCards2(){
+function flightCards2(outcomesOnly=false){
   const el=$('flight'),box=el.parentElement,G={};
   SHOTS.forEach(s=>{const key=String(s.club||'Unknown').trim();(G[key]=G[key]||[]).push(s)});
   const out=CALC.map(c=>{
@@ -1917,7 +1939,7 @@ function flightCards2(){
     }).filter(p=>p.apex>0);
     if(!points.length)return '';
     const hs=points.map(p=>p.apex),m=avg(hs);
-    const hr=BR.find(group=>group.club===c.club)?.rows.find(row=>row.dim==='Height');
+    const hr=outcomesOnly?null:BR.find(group=>group.club===c.club)?.rows.find(row=>row.dim==='Height');
     const ha=hr?.heightAssessment;
     const intended=ha?.target,heightResult=c.consistency.apex,heightEvent=notableFor(c.club,['low_flight','high_flight']);
     const assessed=heightResult.status!=='INSUFFICIENT_DATA';
@@ -1972,12 +1994,12 @@ function drawCons5(){const el=$('cons'),box=el.parentElement,ti=LI[level]??2;
  const showGeo=L.every(tile=>!tile.av)||geo.some(g=>g.position?.warn||g.lv===2||g.lv===3)||L.some(x=>x.lv>=2)||BR.some(b=>b.rows.some(r=>r.consistency.status==='FAIL'));
  el.innerHTML=GR.map(g=>{const t=g.map(n=>L.find(x=>x.n===n)).filter(Boolean);return t.length?'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px">'+t.map(tile2).join('')+'</div>':''}).join('')+'<p class="mut" style="font-size:13px;margin:12px 0 0"><b>Mean ± Tolerance</b><br>The ± number is your biggest miss from your own average, so smaller is steadier. Average shows where you are on average: steady is only good if the average is in the right place.'+(CALC.length>1?' With several clubs, it shows your least steady club.':'')+'</p><details style="margin-top:6px"><summary class="mut" style="font-size:13px;cursor:pointer">What do these mean?</summary><p class="mut" style="font-size:13px;margin:6px 0 0">± is how far your worst shot sits from your average. Limit is what players at your level stay within. Next level is the number to reach to move up. Face to path = face angle minus club path, and spin loft = dynamic loft minus attack angle. They can wobble even when face and path look steady, which moves your landing spot side to side.</p></details>'+(showGeo&&geo.length?'<p style="margin:18px 0 4px;font-weight:600">Swing geometry: possible causes</p><div>'+geo.map(pill).join('')+'</div><p class="mut" style="font-size:13px;margin:6px 0 0">Position references guide the next check; only a measured low-point position is marked as a direct problem.</p>':'')}
 let planT=null;
-function startPlan(){const P=[['Evaluating your ball flight','Direction, shape and distance'],['Evaluating your club data','Face, path, attack angle and loft'],['Checking flight height','Against your club speed'],['Checking what repeats','One-sided misses, two-sided misses and shot-to-shot changes'],['Connecting results to measured factors','Looking for the clearest explanation']];let i=0;
+function startPlan(){const P=phase3aSteps();let i=0;
  const tick=()=>{if($('load').classList.contains('hide')){clearInterval(planT);return}$('steps').innerHTML=P.slice(0,i+1).map((r,j)=>stepRow(r[0],r[1],j<i)).join('');if(i<P.length-1)i++};
  tick();clearInterval(planT);planT=setInterval(tick,2500)}
 
 window.dtip=t=>{const e=$('dtip');if(e)e.textContent=window.LANG_GET?.()==='zh'&&window.__tz?window.__tz(t):t};
-function drawDisp2(){const el=$('disp'),box=el.parentElement;
+function drawDisp2(outcomesOnly=false){const el=$('disp'),box=el.parentElement;
  const P=SHOTS.flatMap(shot=>{
   const {status,carry:c,offset:o}=evaluateShotAccuracy(shot);
   if(status==='insufficient_data')return [];
@@ -2000,7 +2022,69 @@ function drawDisp2(){const el=$('disp'),box=el.parentElement;
   s+='<circle cx="'+X(hand==='left'?-p.o:p.o)+'" cy="'+Y(p.c)+'" r="6" fill="var('+(p.onTarget?'--acc':'--warn')+')" fill-opacity=".85" style="cursor:pointer" data-t="'+tip+'" onclick="dtip(this.dataset.t)" onmouseenter="dtip(this.dataset.t)"><title>'+tip+'</title></circle>';
  }
  s+='</svg>';
- el.innerHTML='<p style="text-align:center;font-size:18px;font-weight:700;margin:0 0 8px;color:var(--acc)">'+good+' of '+P.length+' shots landed on target</p>'+s+'<p class="mut" style="text-align:center;margin:8px 0 0"><span style="color:var(--acc)">\u25cf</span> on target '+good+' &nbsp; <span style="color:var(--warn)">\u25cf</span> missed '+(P.length-good)+'</p><p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:14px;height:10px;background:var(--acc);opacity:.3;vertical-align:middle;border-radius:2px"></span> Shaded zone = plus or minus 5% of the carry distance of each shot, so it gets wider the farther the ball flies (about \u00b1'+(w).toFixed(1)+' yd at your average carry of '+Math.round(avgC)+' yd)</p>'+(ellipse?'<p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:16px;height:10px;border:2px solid var(--acc);border-radius:50%;vertical-align:middle"></span> Oval = the area that holds all of your shots. The smaller the oval, the tighter your group.</p>':'')+'<p id="dtip" style="text-align:center;font-size:14px;min-height:42px;margin:8px 0 0">Hover over or tap a dot to see what kind of shot it was.</p>'+rowsFor(['Direction','Curve','Landing'],'What your shots are telling us')}
+ el.innerHTML='<p style="text-align:center;font-size:18px;font-weight:700;margin:0 0 8px;color:var(--acc)">'+good+' of '+P.length+' shots landed on target</p>'+s+'<p class="mut" style="text-align:center;margin:8px 0 0"><span style="color:var(--acc)">\u25cf</span> on target '+good+' &nbsp; <span style="color:var(--warn)">\u25cf</span> missed '+(P.length-good)+'</p><p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:14px;height:10px;background:var(--acc);opacity:.3;vertical-align:middle;border-radius:2px"></span> Shaded zone = plus or minus 5% of the carry distance of each shot, so it gets wider the farther the ball flies (about \u00b1'+(w).toFixed(1)+' yd at your average carry of '+Math.round(avgC)+' yd)</p>'+(ellipse?'<p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:16px;height:10px;border:2px solid var(--acc);border-radius:50%;vertical-align:middle"></span> Oval = the area that holds all of your shots. The smaller the oval, the tighter your group.</p>':'')+'<p id="dtip" style="text-align:center;font-size:14px;min-height:42px;margin:8px 0 0">Hover over or tap a dot to see what kind of shot it was.</p>'+(outcomesOnly?'':rowsFor(['Direction','Curve','Landing'],'What your shots are telling us'))}
+function phase3aDecision(){
+ const settings = {
+  minimum:CONSISTENCY_RULES.minimum,heightMinimum:CONSISTENCY_RULES.heightMinimum,
+  carryFraction:CONSISTENCY_RULES.carryFraction,landingFraction:ACCURACY_LIMITS.landingFraction,
+  startBoundary:PATTERN_LIMITS.startDegrees,curveBoundary:PATTERN_LIMITS.spinAxisDegrees,
+  goalMatchRate:GOAL_MATCH_RATE,evaluateConsistency,
+  intent:{shape:mode==='specific'?shape:null,height:mode==='specific'?({low:'low',mid:'medium',high:'high'}[traj]??null):null},
+ };
+ const inputs=CALC.map(official=>{
+  const shots=clubShots(official.club);
+  const speed=official.diagnosticSpeed.mean;
+  const rows=shots.map((shot,index)=>{
+   // The same id remains stable across sorting and handing mirrored data.
+   const fingerprint=BALL_OUTCOME_FIELDS.map(field=>shot[field]??'').join(',');
+   const id=String(shot.shot_no??index+1)+'|'+fingerprint;
+   const heightBand=apexRange(cat(official.club),num(shot.club_speed)??speed);
+   return {...shot,id,heightBand,heightClass:apexClass(num(shot.apex),heightBand),
+    pattern:official.pattern.readings[index],officialAccuracy:evaluateShotAccuracy(shot).status};
+  });
+  return {club:official.club,official,rows};
+ });
+ return window.Phase3A.evaluate(inputs,settings);
+}
+function phase3aSteps(){
+ return [['Evaluating your ball flight','Direction, shape and distance'],
+  ['Checking flight height','Against your club speed'],
+  ['Checking what repeats','One-sided misses, two-sided misses and shot-to-shot changes']];
+}
+function drawPhase3A(decision,duplicates=0){
+ const model=window.Phase3AReport.buildReport(decision,hand);
+ const paired=copy=>reportCopyHtml(copy.en,copy.zh);
+ const list=items=>items.length?'<ul>'+items.map(item=>'<li>'+paired(item)+'</li>').join('')+'</ul>':'';
+ const multi=model.clubs.length>1;
+ const clubHeading=name=>multi?'<h4>'+esc(name)+'</h4>':'';
+ drawAvail();drawDisp2(true);flightCards2(true);
+ $('session-context').textContent=(multi?'Your clubs':model.clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
+ $('sum').innerHTML=model.clubs.map(group=>clubHeading(group.club)+paired(group.summary)).join(multi?'<br>':'');
+ $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
+    ...(group.landingPassed?[group.landing]:[]),
+  ...group.metGoals,
+ ])).join('')||paired({en:'See the independent assessments below.',zh:'請參閱下方各項評估。'});
+ $('weak').innerHTML=model.cards.length?model.cards.map(card=>
+  '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
+  +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
+  +list(card.supporting)+'<p class="notable-note">'+paired(card.impact)+'</p></div>').join('')
+  :'<div class="card summary-card"><h3>'+paired({en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
+ const unusual=model.clubs.flatMap(group=>group.isolated);
+ $('notable-section').classList.toggle('hide',!unusual.length);
+ $('notable').innerHTML=list(unusual);
+ $('bridge').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
+  group.landing,group.flight,...group.goals,...(group.shapesLine?[group.shapesLine]:[]),
+ ])+list(group.extra)).join('');
+ $('cons').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.checks)).join('');
+ $('more-impact').classList.remove('hide');
+ $('recap').classList.add('hide');
+ $('limits').classList.toggle('hide',!duplicates&&!readingFlags.length);
+ $('limits').innerHTML=(duplicates?paired({en:'Duplicate shot rows removed: '+duplicates+'.',zh:'已移除 '+duplicates+' 筆重複球資料。'}):'')
+  +list(readingFlags.map(flag=>({
+   en:'Shot '+flag.shot+' had a suspect club-speed reading. It still counts toward official club-speed consistency.',
+   zh:'第 '+flag.shot+' 球的桿頭速度讀值可疑，仍納入正式的桿頭速度穩定度計算。',
+  })));
+}
 function drawFlight(actions){drawAvail();drawDisp2();flightCards2();drawBridge(actions);drawCons5()}
 
 document.querySelectorAll('.lv button').forEach(b=>b.onclick=()=>{level=b.dataset.l;document.querySelectorAll('.lv button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));render()});

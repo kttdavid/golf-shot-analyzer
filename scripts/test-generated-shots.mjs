@@ -92,7 +92,7 @@ function expectedFor(scenario, level, goal, carry) {
   };
 }
 
-export function testGeneratedShots(analyze, seedsOverride = process.env.QA_SEEDS) {
+export function testGeneratedShots(analyze, seedsOverride = process.env.QA_SEEDS, evaluatePhase3a) {
   const seeds = seedsOverride == null ? [1, 17, 42] : seedsOverride.split(",").map(value => {
     assert.match(value, /^\d+$/, "QA_SEEDS must be comma-separated unsigned integers");
     const seed = Number(value);
@@ -105,6 +105,7 @@ export function testGeneratedShots(analyze, seedsOverride = process.env.QA_SEEDS
     classification: { passed: 0, failures: [] },
     priority: { passed: 0, failures: [] },
   };
+  if (evaluatePhase3a) report.phase3a = { passed: 0, failures: [] };
   const check = (category, label, verify) => {
     try {
       verify();
@@ -122,7 +123,7 @@ export function testGeneratedShots(analyze, seedsOverride = process.env.QA_SEEDS
         const settings = { club, carry, speed, level, goal };
         const rows = buildCase(seed, scenario, settings);
         const expected = expectedFor(scenario, level, goal, carry);
-        let originalPriorities;
+        let originalPriorities, originalPhase3a;
         const variants = [
           ["original", rows, false, false],
           ["reversed", [...rows].reverse(), false, false],
@@ -151,11 +152,24 @@ export function testGeneratedShots(analyze, seedsOverride = process.env.QA_SEEDS
             if (variant !== "original") assert.deepEqual(priorities, originalPriorities);
           });
           if (variant === "original") originalPriorities = actual.priorities;
+          if (evaluatePhase3a) check("phase3a", label, () => {
+            const phase3a = evaluatePhase3a(csv(readings, mirror, feet), { ...settings, hand: mirror ? "left" : "right" });
+            const { verdict, selected, official, findings } = phase3a;
+            assert.deepEqual(official.goal, expected.classification.goal);
+            assert.deepEqual(official.accuracy, expected.classification.accuracy);
+            assert.equal(official.carry, expected.classification.carry);
+            assert.equal(official.apex, expected.classification.apex);
+            assert.ok(findings.every(type => ["PATTERN_PROBLEM", "CONSISTENCY_PROBLEM"].includes(type)));
+            assert.ok(selected.length <= 2 && new Set(selected).size === selected.length);
+            if (variant === "original") originalPhase3a = { verdict, selected };
+            else assert.deepEqual({ verdict, selected }, originalPhase3a);
+          });
+
         }
       }
     }
   }
   console.log("Generated shot QA", JSON.stringify(report));
-  assert.equal(report.numeric.failures.length + report.classification.failures.length + report.priority.failures.length,
+  assert.equal(report.numeric.failures.length + report.classification.failures.length + report.priority.failures.length + (report.phase3a?.failures.length ?? 0),
     0, "generated shot QA failures");
 }

@@ -16,15 +16,32 @@
     const list = numeric(values), middle = Math.floor(list.length / 2);
     return !list.length ? null : list.length % 2 ? list[middle] : (list[middle - 1] + list[middle]) / 2;
   };
-  // Account for representation error in derived arithmetic, at the scale of its operands.
+  // Use canonical decimal readings for inclusive V1 limits. Keep the separate
+  // Phase 1 accuracy comparison and Phase 2 consistency evaluator as supplied.
+  function decimalParts(value) {
+    const [mantissa, exponent = '0'] = String(value).split('e');
+    const [whole, fraction = ''] = mantissa.split('.');
+    return [BigInt(whole + fraction), fraction.length - Number(exponent)];
+  }
+  function nonnegativeDecimalSum(terms) {
+    const products = terms.map(factors => factors.reduce(([product, places], factor) => {
+      const [integer, scale] = decimalParts(factor);
+      return [product * integer, places + scale];
+    }, [1n, 0]));
+    const places = Math.max(...products.map(([, scale]) => scale));
+    return products.reduce((sum, [integer, scale]) => sum + integer * 10n ** BigInt(places - scale), 0n) >= 0n;
+  }
   const atLeast = (value, limit, scale = 0) =>
     value >= limit || limit - value <= 4 * Number.EPSILON * Math.max(1, Math.abs(scale), Math.abs(limit));
-  const reached = (count, total, fraction) => atLeast(count, total * fraction, total);
+  const reached = (count, total, fraction) => nonnegativeDecimalSum([[count], [-total, fraction]]);
   const dominant = (count, total) => count * 10 > total * 7;
   const sufficient = (count, total, minimum) => count >= minimum && count * 2 >= total;
-  const limitsAt = (key, reference) => V1[key].map(([floor, fraction]) => Math.max(floor, fraction * reference));
-  const grade = (excess, limits, reference) => atLeast(excess, limits[1], reference) ? 'SEVERE'
-    : atLeast(excess, limits[0], reference) ? 'MEANINGFUL' : null;
+  function grade(value, edge, limits, reference = 0) {
+    const meets = ([floor, fraction = 0]) => nonnegativeDecimalSum([[value], [-edge], [-floor]])
+      && nonnegativeDecimalSum([[value], [-edge], [-fraction, reference]]);
+    return meets(limits[1]) ? 'SEVERE' : meets(limits[0]) ? 'MEANINGFUL' : null;
+  }
+  const angularBands = key => V1[key].map(floor => [floor]);
   const trusted = (row, field) => Number.isFinite(row[field]) && !row.untrusted?.includes(field);
   const trustedPositive = (row, field) => trusted(row, field) && row[field] > 0;
 
@@ -72,7 +89,10 @@
       }));
       const launchGap = Math.abs(centres[0].launch - centres[1].launch);
       const spinGap = Math.abs(centres[0].spin - centres[1].spin);
-      if (!atLeast(launchGap, V1.launchSeparation) && !atLeast(spinGap, V1.spinSeparation)) continue;
+      if (!nonnegativeDecimalSum([[Math.max(...centres.map(centre => centre.launch))],
+        [-Math.min(...centres.map(centre => centre.launch))], [-V1.launchSeparation]])
+        && !nonnegativeDecimalSum([[Math.max(...centres.map(centre => centre.spin))],
+          [-Math.min(...centres.map(centre => centre.spin))], [-V1.spinSeparation]])) continue;
       const comparison = { groups: pair.map(ids), centres, launchGap, spinGap };
       angular ??= comparison;
       for (const method of ['DIRECT_CURVE', 'BEND_PROXY']) {
@@ -130,20 +150,26 @@
     const value = row.carry, edge = target ?? reference;
     if (edge == null) return { valid: true, value };
     const side = SIDE(value - edge), excess = Math.abs(value - edge);
-    return { valid: true, value, edge, side, excess, band: grade(excess, limitsAt('carry', edge), edge) };
+    return { valid: true, value, edge, side, excess, band: grade(Math.max(value, edge), Math.min(value, edge), V1.carry, edge) };
+  }
+  function landingGrade(offset, carry, corridor) {
+    const meets = ([floor, fraction]) => nonnegativeDecimalSum([[offset], [-corridor, carry], [-floor]])
+      && nonnegativeDecimalSum([[offset], [-corridor, carry], [-fraction, carry]]);
+    return meets(V1.landing[1]) ? 'SEVERE' : meets(V1.landing[0]) ? 'MEANINGFUL' : null;
   }
   function landingReading(row, fraction) {
     if (!trustedPositive(row, 'carry') || !trusted(row, 'offline')) return null;
     const value = row.offline, edge = fraction * row.carry;
     const excess = Math.abs(value) - edge;
     return { valid: true, value, edge, side: SIDE(value), excess, carry: row.carry,
-      acceptable: atLeast(edge, Math.abs(value), row.carry), band: grade(excess, limitsAt('landing', row.carry), row.carry) };
+      acceptable: nonnegativeDecimalSum([[fraction, row.carry], [-Math.abs(value)]]),
+      band: landingGrade(Math.abs(value), row.carry, fraction) };
   }
   function angularReading(row, metric, boundary, corroborate) {
     if (!trusted(row, metric)) return null;
     const value = row[metric], side = SIDE(value), excess = Math.abs(value) - boundary;
     return { valid: true, value, side, excess, edge: boundary,
-      band: !corroborate || corroborate(row) ? grade(excess, V1[metric === 'launch_dir' ? 'start' : 'curve'], value) : null };
+      band: !corroborate || corroborate(row) ? grade(Math.abs(value), boundary, angularBands(metric === 'launch_dir' ? 'start' : 'curve')) : null };
   }
   function heightReading(row, target, reference, materialCarry) {
     if (!trustedPositive(row, 'apex')) return null;
@@ -152,16 +178,18 @@
       if (reference == null) return { valid: true, value };
       const excess = Math.abs(value - reference);
       return { valid: true, value, side: SIDE(value - reference), edge: reference, excess,
-        band: materialCarry.has(row.id) ? grade(excess, limitsAt('height', reference), reference) : null };
+        band: materialCarry.has(row.id) ? grade(Math.max(value, reference), Math.min(value, reference), V1.height, reference) : null };
     }
     if (!row.heightBand) return null;
     const [low, high] = row.heightBand;
-    const side = target !== 'low' && value < low ? -1 : target !== 'high' && value > high ? 1 : 0;
-    const edge = side < 0 ? low : high;
+    const lowerEdge = target === 'high' ? high : low;
+    const upperEdge = target === 'low' ? low : high;
+    const side = target !== 'low' && value < lowerEdge ? -1 : target !== 'high' && value > upperEdge ? 1 : 0;
+    const edge = side < 0 ? lowerEdge : upperEdge;
     const excess = side * (value - edge);
     return { valid: true, value, side, edge, excess,
       acceptable: row.heightClass === target,
-      band: side ? grade(excess, limitsAt('height', edge), edge) : null };
+      band: side ? grade(Math.max(value, edge), Math.min(value, edge), V1.height, edge) : null };
   }
 
   function formalPattern(rows, minimum, readings, dimension, findings) {
@@ -199,7 +227,8 @@
         continue;
       }
       // A demonstrated landing failure is the shared outcome when directional symptoms overlap.
-      if (candidate.dimension === 'landing' && target.dimension !== 'landing') {
+      if (candidate.dimension === 'landing' && target.dimension !== 'landing'
+        || candidate.dimension === 'shape' && ['start', 'curve'].includes(target.dimension)) {
         grouped.splice(grouped.indexOf(target), 1, {
           ...candidate, band: target.band, explicitGoal: candidate.explicitGoal || target.explicitGoal,
           supporting: [target.id, ...target.supporting],
@@ -221,16 +250,27 @@
   function related(a, b) {
     if (a.dimension === b.dimension) return true;
     if (!DIRECTION.has(a.dimension) || !DIRECTION.has(b.dimension)) return false;
-    if (a.dimension === 'repeatability' || b.dimension === 'repeatability') return false;
     const landing = a.dimension === 'landing' ? a : b.dimension === 'landing' ? b : null;
     if (landing) {
       const symptom = landing === a ? b : a;
+      if (symptom.dimension === 'repeatability') {
+        const wings = symptom.details.evidence.wings.map(ids);
+        const misses = new Set(landing.shotIds);
+        return landing.shotIds.every(id => wings.some(wing => wing.includes(id)))
+          && wings.some(wing => wing.every(id => misses.has(id)));
+      }
       return symptom.shotIds.length > 0 && symptom.shotIds.every(id => {
         const miss = landing.details.misses.find(row => row.id === id);
         const side = symptom.details.misses?.find(row => row.id === id)?.side
           ?? symptom.details.directions?.[id];
         return miss && side === miss.side;
       });
+    }
+    if (a.dimension === 'repeatability' || b.dimension === 'repeatability') return false;
+    const shape = a.dimension === 'shape' ? a : b.dimension === 'shape' ? b : null;
+    if (shape?.details.target === 'Straight') {
+      const symptom = shape === a ? b : a;
+      return symptom.shotIds.every(id => shape.shotIds.includes(id));
     }
     return a.shotIds.length > 0 && a.shotIds.length === b.shotIds.length
       && a.shotIds.every(id => b.shotIds.includes(id));
@@ -244,6 +284,7 @@
     const { minimum, heightMinimum, evaluateConsistency, landingFraction, intent } = config;
     const heightTarget = intent.height ?? null;
     const shapeTarget = intent.shape ?? null;
+    const scope = { club, shapeTarget, heightTarget, carryTarget: intent.carryTarget ?? null };
     const heightRows = rows.filter(row => trustedPositive(row, 'apex') && row.heightClass != null);
     const heightMatched = heightRows.filter(row => row.heightClass === heightTarget).length;
     const heightGoal = { target: heightTarget, matched: heightMatched, eligible: heightRows.length, total: rows.length,
@@ -279,17 +320,19 @@
     const carry = diagnostic(rows, 'carry', assessCarry, stableFor('carry', carryOptions), minimum);
     if (carry?.misses.length) {
       carry.misses.filter(entry => entry.side < 0).forEach(entry => shortCarry.add(entry.id));
+      if (intent.carryTarget > 0 && carry.misses.every(entry => entry.side < 0)
+        && dominant(carry.misses.length, carry.eligible)) carry.characteristic = 'REPEATED_PATTERN';
       add('carry', carry);
     }
     if (intent.carryTarget > 0) formalPattern(rows, minimum, rows.map(row => {
       const result = assessCarry(row, intent.carryTarget);
-      return result ? { id: row.id, undesirable: result.band ? result.side : null } : null;
+      return result ? { id: row.id, undesirable: result.side < 0 && result.band ? result.side : null } : null;
     }), 'carry', findings);
 
     const assessLanding = row => landingReading(row, landingFraction);
     formalPattern(rows, 3, rows.map(row => {
       const result = assessLanding(row);
-      return result ? { id: row.id, undesirable: result.acceptable ? null : result.side } : null;
+      return result ? { id: row.id, undesirable: row.officialAccuracy === 'miss' ? result.side : null } : null;
     }), 'landing', findings);
     const landing = diagnostic(rows, 'offline', assessLanding, entries => entries.every(entry => entry.acceptable)
       && stableFor('offline')(entries), 3);
@@ -298,7 +341,7 @@
       if (patternFinding) landing.characteristic = 'REPEATED_PATTERN';
       const misses = new Map(landing.misses.map(entry => [entry.id, entry.side]));
       const straightStart = shapeTarget === 'Straight' && rows.some(row => misses.get(row.id) === SIDE(row.launch_dir)
-        && trusted(row, 'launch_dir') && grade(Math.abs(row.launch_dir) - config.startBoundary, V1.start, row.launch_dir));
+        && trusted(row, 'launch_dir') && grade(Math.abs(row.launch_dir), config.startBoundary, angularBands('start')));
       add('landing', landing, { explicitGoal: straightStart });
     }
 
@@ -307,9 +350,14 @@
       const start = diagnostic(rows, 'launch_dir', startReader, stableFor('launch_dir'), minimum);
       const curveReader = row => angularReading(row, 'spin_axis', config.curveBoundary, shot => directFor(shot, SIDE(shot.spin_axis)));
       const curve = diagnostic(rows, 'spin_axis', curveReader, entries => entries.every(entry => !entry.band), minimum);
-      for (const [dimension, result] of [['start', start], ['curve', curve]]) {
+      for (const [dimension, result, reader] of [['start', start, startReader], ['curve', curve, curveReader]]) {
+        formalPattern(rows, minimum, rows.map(row => {
+          const reading = reader(row);
+          return reading ? { id: row.id, undesirable: reading.band ? reading.side : null } : null;
+        }), dimension, findings);
         if (!result?.misses.length) continue;
         // Straight explicitly supplies the neutral window. Avoid a second title for the same shape evidence.
+        if (findings.some(finding => finding.dimension === dimension && finding.type === 'PATTERN_PROBLEM')) result.characteristic = 'REPEATED_PATTERN';
         add(dimension, result, { explicitGoal: true });
       }
     }
@@ -348,7 +396,8 @@
       add('repeatability', flight, { shotIds: [...new Set([...ids(first), ...ids(second)])].sort(compareText),
         count: Math.min(first.length, second.length) });
     }
-    return { club, assessments, findings, observations, conflictingShotIds: ids(conflicts) };
+    return { club, scope, assessments, findings: findings.map(finding => ({ ...finding, scope })),
+      observations, conflictingShotIds: ids(conflicts) };
   }
 
   function evaluate(inputs, config) {
