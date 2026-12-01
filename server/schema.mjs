@@ -110,6 +110,7 @@ const statement = { copy, evidence: z.array(cite).min(1).max(6) };
 export const reportSchema = object({
   main_problem: object(statement),
   evidence: z.array(object(statement)).min(1).max(3),
+  strengths: z.array(object(statement)).max(3),
   physics_interpretation: z.array(object({ ...statement, factor: z.enum(FACTORS),
     level: z.enum(["plausible_relationship", "supported_association"]) })).max(3),
   improvement_focuses: z.array(object({ ...statement, outcome: z.enum(OUTCOMES) })).max(2),

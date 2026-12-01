@@ -298,6 +298,7 @@ export function validateReport(raw, session) {
   return {
     main_problem: statement(report.main_problem),
     evidence: report.evidence.map(item => statement(item)),
+    strengths: report.strengths.map(item => statement(item)),
     physics_interpretation: report.physics_interpretation.map(item => {
       const references = resolve(item);
       const supported = associationLevel(item.factor, references, context) === "supported_association";

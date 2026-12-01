@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import test from "node:test";
-import OpenAI from "openai";
-import { analyzeSession, createAnalysisEndpoint } from "../prototype/ai-analysis.mjs";
-import { MAX_BYTES, sessionSchema } from "../prototype/schema.mjs";
+import { analyzeSession, createAnalysisEndpoint } from "../server/gemini.mjs";
+import { MAX_BYTES, sessionSchema } from "../server/schema.mjs";
 
 const baseline = {
   version: 2,
@@ -31,7 +29,7 @@ const baseline = {
     repeatability: "MEANINGFUL_VARIATION", suspect_club_speed: [], conflicting_launch: [],
   }],
 };
-const successful = output => ({ status: "completed", output_text: JSON.stringify(output) });
+const successful = output => ({ candidates: [{ finishReason: "STOP" }], text: JSON.stringify(output) });
 const shot = (id, ...fields) => ({ kind: "shot", group: "g1", shot: id, fields });
 const fact = (kind, field) => field ? { kind, group: "g1", field } : { kind, group: "g1" };
 const statement = (en, zh, ...evidence) => ({ copy: { en, zh }, evidence });
@@ -42,6 +40,7 @@ const report = ({
       "比較短球和較典型的一球：{{1}} 對照 {{2}}。",
       shot(1, "carry", "ball_speed", "club_speed"), shot(4, "carry", "ball_speed", "club_speed")),
   ],
+  strengths: [statement("Most shots landed in the corridor.", "大多數球落在目標區內。", fact("accuracy"))],
   physics_interpretation: [
     { ...statement("The shorter carry came with lower ball speed at the same club speed. The strike-location contrast is consistent with reduced energy transfer.",
       "飛行距離較短時，桿頭速度相同，球速卻較低。擊球位置的差異與能量轉移較少相符。",
@@ -59,8 +58,8 @@ const report = ({
       "使用同一支球桿，縮小飛行距離的最大偏差，並用 {{1}} 核對。", fact("benchmark", "carry_fraction")), outcome: "carry",
   },
 });
-const mock = fn => ({ responses: { create: async options =>
-  successful(fn(JSON.parse(options.input[1].content), options)) } });
+const mock = fn => ({ models: { generateContent: async options =>
+  successful(fn(JSON.parse(options.contents), options)) } });
 const analysis = (session, makeReport = () => report) => analyzeSession(session, { client: mock(makeReport), model: "test-model" });
 
 test("passes model-written coaching through verified bilingual citations and official facts", async () => {
@@ -70,12 +69,10 @@ test("passes model-written coaching through verified bilingual citations and off
     assert.equal(data.catalog, undefined);
     assert.equal(data.priorities, undefined);
     assert.equal(request.model, "test-model");
-    assert.equal(request.store, false);
-    assert.equal(request.text.format.type, "json_schema");
-    assert.equal(request.text.format.strict, true);
-    assert.equal(request.text.format.schema.additionalProperties, false);
-    assert.match(request.input[0].content, /functional Normal Shot Draw or Fade/);
-    assert.match(request.input[0].content, /never type them/i);
+    assert.equal(request.config.responseMimeType, "application/json");
+    assert.equal(request.config.responseJsonSchema.additionalProperties, false);
+    assert.match(request.config.systemInstruction, /functional Normal Shot Draw or Fade/);
+    assert.match(request.config.systemInstruction, /never type them/i);
     return report;
   });
   assert.match(result.evidence[0].copy.en, /Compare the short shot.*Shot 1.*Carry 198 yd.*Shot 4.*Carry 246 yd/);
@@ -122,7 +119,7 @@ test("functional normal Draw can receive observations and no focus or goal", asy
   const result = await analysis(session, () => ({
     main_problem: statement("The draw is serving your normal shot.", "Draw 小曲球符合你的慣用球路需求。", fact("shapes"), fact("accuracy")),
     evidence: [statement("The ball curved back into the target corridor.", "球彎回目標區。", fact("accuracy"))],
-    physics_interpretation: [], improvement_focuses: [], uncertainties: [], next_session_goal: null,
+    strengths: [], physics_interpretation: [], improvement_focuses: [], uncertainties: [], next_session_goal: null,
   }));
   assert.deepEqual(result.improvement_focuses, []);
   assert.equal(result.next_session_goal, null);
@@ -218,81 +215,42 @@ test("invalid normal-shot intention and invalid flag IDs never reach the model",
   await assert.rejects(analysis(session, () => assert.fail("Unexpected API call")), { code: "invalid_session" });
 });
 
-async function httpTest(t, options) {
-  const server = createServer(createAnalysisEndpoint(options));
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  return "http://127.0.0.1:" + server.address().port + "/api/ai-analysis";
-}
-const post = (url, input, headers = {}) => fetch(url, {
-  method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(input),
-});
-
-function setEnvironment(t, values) {
-  const before = Object.keys(values).map(key => [key, process.env[key]]);
-  Object.assign(process.env, values);
-  t.after(() => {
-    for (const [key, value] of before) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
+const origin = "https://golf.example";
+const path = origin + "/api/ai-analysis";
+const validHeaders = { "content-type": "application/json", origin, "oai-authenticated-user-id": "ci-user" };
+function post(input = baseline, headers = validHeaders) {
+  return new Request(path, { method: "POST", headers, body: JSON.stringify(input) });
 }
 
-test("loopback endpoint rejects wrong method, origin, media, size and schema", async t => {
-  const url = await httpTest(t, { provider: "openai", client: mock(() => assert.fail("Unexpected API call")) });
-  assert.equal((await fetch(url)).status, 405);
-  assert.equal((await post(url, baseline, { origin: "https://external.invalid" })).status, 403);
-  assert.equal((await post(url, baseline, { "content-type": "text/plain" })).status, 415);
-  assert.equal((await post(url, "a".repeat(MAX_BYTES))).status, 413);
-  assert.equal((await post(url, { raw_csv: "skip validation" })).status, 400);
+test("production endpoint rejects wrong method, origin, anonymous use, media, size and schema", async () => {
+  const endpoint = createAnalysisEndpoint();
+  assert.equal((await endpoint(new Request(path), {})).status, 405);
+  assert.equal((await endpoint(post(baseline, { ...validHeaders, origin: "https://external.invalid" }), {})).status, 403);
+  const { ["oai-authenticated-user-id"]: ignored, ...anonymous } = validHeaders;
+  assert.equal((await endpoint(post(baseline, anonymous), {})).status, 401);
+  assert.equal((await endpoint(post(baseline, { ...validHeaders, "content-type": "text/plain" }), {})).status, 415);
+  assert.equal((await endpoint(post("a".repeat(MAX_BYTES)), {})).status, 413);
+  assert.equal((await endpoint(post({ raw_csv: "skip validation" }), {})).status, 400);
+  const unavailable = await endpoint(post(), {});
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(await unavailable.json(), { error: "not_configured" });
+  assert.equal((await endpoint(post(), { GEMINI_API_KEY: "mock", GEMINI_MODEL: "a/b?x=y" })).status, 503);
 });
 
-test("without a key the endpoint returns a safe setup error", async t => {
-  for (const provider of ["openai", "gemini"]) {
-    const url = await httpTest(t, { provider, apiKey: "" });
-    const response = await post(url, baseline);
-    assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: "not_configured" });
-  }
-  assert.throws(() => createAnalysisEndpoint({ provider: "unknown" }), /Set AI_PROVIDER/);
-});
-
-test("official SDK sends a Responses request and mock transport returns a validated report", async t => {
-  let requested = false;
-  const client = new OpenAI({ apiKey: "mock-key", fetch: async (url, options) => {
-    assert.match(String(url), /\/v1\/responses$/);
-    const request = JSON.parse(options.body);
-    assert.equal(request.store, false);
-    assert.ok(sessionSchema.safeParse(JSON.parse(request.input[1].content)).success);
-    const specification = request.text.format;
-    assert.equal(specification.name, "ai_golf_analyst_preview");
-    requested = true;
-    return Response.json({ id: "resp_mock", object: "response", status: "completed", output: [{
-      type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(report), annotations: [] }],
-    }] });
-  } });
-  const url = await httpTest(t, { provider: "openai", client, model: "gpt-4.1-mini" });
-  const response = await post(url, baseline, { origin: new URL(url).origin });
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.match((await response.json()).evidence[0].copy.en, /Shot 1.*198 yd/);
-  assert.ok(requested);
-});
-
-test("Google GenAI sends the shared prompt and schema and returns verified bilingual citations", async t => {
-  setEnvironment(t, {
-    AI_PROVIDER: "gemini", GEMINI_API_KEY: "mock-gemini-key", GEMINI_MODEL: "",
-    OPENAI_API_KEY: "mock-other-key", OPENAI_MODEL: "mock-other-model",
-  });
-  const fetchLocal = globalThis.fetch;
-  let requested = false;
+test("Google GenAI verifies the configured model and sends the shared prompt and schema", async t => {
+  let modelChecks = 0;
+  let generations = 0;
+  const name = "models/gemini-test-configured";
   t.mock.method(globalThis, "fetch", async (input, options) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (url.hostname === "127.0.0.1") return fetchLocal(input, options);
-    assert.equal(url.href, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent");
     const request = input instanceof Request ? input : new Request(input, options);
+    assert.equal(new URL(request.url).origin, "https://generativelanguage.googleapis.com");
     assert.equal(request.headers.get("x-goog-api-key"), "mock-gemini-key");
+    if (request.method === "GET") {
+      assert.ok(request.url.endsWith("/" + name));
+      modelChecks++;
+      return Response.json({ name, supportedGenerationMethods: ["generateContent"] });
+    }
+    assert.ok(request.url.endsWith("/" + name + ":generateContent"));
     const body = await request.json();
     assert.deepEqual(JSON.parse(body.contents[0].parts[0].text), baseline);
     assert.match(body.systemInstruction.parts[0].text, /functional Normal Shot Draw or Fade/);
@@ -300,43 +258,63 @@ test("Google GenAI sends the shared prompt and schema and returns verified bilin
     const schema = body.generationConfig.responseJsonSchema;
     assert.equal(schema.additionalProperties, false);
     assert.equal(schema.properties.improvement_focuses.maxItems, 2);
+    assert.ok(schema.properties.strengths);
     assert.match(JSON.stringify(schema), /"enum":\["shot"\]/);
     assert.doesNotMatch(JSON.stringify(schema), /"\$schema"|"const"|"maxLength"/);
-    requested = true;
+    generations++;
     return Response.json({ candidates: [{
       finishReason: "STOP", content: { role: "model", parts: [{ text: JSON.stringify(report) }] },
     }] });
   });
-  const url = await httpTest(t);
-  const response = await post(url, baseline);
-  assert.equal(response.status, 200);
-  const actual = await response.json();
-  assert.match(actual.evidence[0].copy.en, /Shot 1.*198 yd/);
-  assert.match(actual.evidence[0].copy.zh, /第 1 球.*198 碼/);
-  assert.ok(requested);
+  const endpoint = createAnalysisEndpoint();
+  for (let index = 0; index < 2; index++) {
+    const response = await endpoint(post(), { GEMINI_API_KEY: "mock-gemini-key", GEMINI_MODEL: "gemini-test-configured" });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const actual = await response.json();
+    assert.match(actual.evidence[0].copy.en, /Shot 1.*198 yd/);
+    assert.match(actual.evidence[0].copy.zh, /第 1 球.*198 碼/);
+    assert.match(actual.strengths[0].citations[0].en, /PASS.*8\/10/);
+  }
+  assert.equal(modelChecks, 1);
+  assert.equal(generations, 2);
 });
 
-test("Gemini honors its configured model and rejects ungrounded, truncated or blocked reports", async t => {
-  setEnvironment(t, { GEMINI_MODEL: "gemini-configured-model" });
+test("Gemini rejects ungrounded, truncated or blocked reports", async () => {
   const unsupported = structuredClone(report);
   unsupported.evidence[0].evidence[0].shot = 59;
-  let response;
-  let requestedModel;
-  const client = { models: { generateContent: async request => {
-    requestedModel = request.model;
-    return response;
-  } } };
-  const url = await httpTest(t, { provider: "gemini", client });
-  for (const invalid of [
-    { candidates: [{ finishReason: "STOP" }], text: JSON.stringify(unsupported) },
+  for (const response of [
+    successful(unsupported),
     { candidates: [{ finishReason: "STOP" }], text: "{incomplete" },
     { candidates: [{ finishReason: "MAX_TOKENS" }], text: JSON.stringify(report) },
     { promptFeedback: { blockReason: "SAFETY" } },
   ]) {
-    response = invalid;
-    const actual = await post(url, baseline);
-    assert.equal(requestedModel, "gemini-configured-model");
-    assert.equal(actual.status, 502);
-    assert.deepEqual(await actual.json(), { error: "invalid_model_report" });
+    await assert.rejects(analyzeSession(baseline, { client: { models: { generateContent: async () => response } }, model: "test-model" }),
+      { message: "invalid_model_report" });
   }
+});
+
+test("unavailable model and provider timeout return no coaching report", async t => {
+  let mode = "missing";
+  let generated = false;
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    const request = input instanceof Request ? input : new Request(input, options);
+    if (request.method === "GET") {
+      if (mode === "missing") return Response.json({ error: { code: 404, message: "Not found", status: "NOT_FOUND" } }, { status: 404 });
+      return Response.json({ name: "models/gemini-3.1-flash-lite", supportedGenerationMethods: ["generateContent"] });
+    }
+    generated = true;
+    return new Promise(() => {});
+  });
+  const endpoint = createAnalysisEndpoint({ timeoutMs: 90 });
+  const env = { GEMINI_API_KEY: "mock-gemini-key" };
+  const missing = await endpoint(post(), env);
+  assert.equal(missing.status, 503);
+  assert.deepEqual(await missing.json(), { error: "model_unavailable" });
+  assert.equal(generated, false);
+  mode = "available";
+  const expired = await endpoint(post(), env);
+  assert.equal(expired.status, 504);
+  assert.deepEqual(await expired.json(), { error: "analysis_timeout" });
+  assert.equal(generated, true);
 });

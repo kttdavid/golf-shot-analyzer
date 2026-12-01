@@ -1,4 +1,4 @@
-/* Local preview adapter. Reads the existing report inputs without changing either engine. */
+/* Allowlisted analysis payload assembled from the existing shot calculations. */
 (function () {
   const fields = ["carry", "offline", "apex", "ball_speed", "club_speed", "launch_dir", "spin_axis", "launch",
     "spin", "smash", "impact_offset", "impact_height", "face_angle", "path", "aoa", "dyn_loft", "f2p", "spin_loft", "curve",
@@ -64,6 +64,5 @@
     };
   }
 
-  if (typeof module === "object") module.exports = { makePayload };
-  else window.AIGolfPayload = Object.freeze({ makePayload });
+  window.GolfAnalysisPayload = Object.freeze({ makePayload });
 })();
