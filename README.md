@@ -5,7 +5,7 @@ A bilingual, deterministic golf-shot analyzer for launch-monitor CSV files. It c
 ## Commands
 
 ```bash
-npm ci            # install the OpenAI SDK and schema validator
+npm ci            # install the AI SDKs and schema validator
 npm run dev       # local static server at http://127.0.0.1:3000
 npm run dev:ai    # opt-in local AI analysis preview
 npm test          # diagnosis and regression tests
@@ -31,26 +31,49 @@ The original report runs locally from explicit rules. The optional AI preview ha
 
 ## Local AI analysis preview
 
-Use Node 22 or newer and an OpenAI API key with access to a Responses API model that supports Structured Outputs. In Bash, enter the key at the hidden prompt and start the preview in the same terminal.
+Use [Node 22 or newer](https://nodejs.org/en/download). The local server chooses a single provider at startup.
 
-```bash
-npm ci
-read -r -s -p 'OpenAI API key: ' OPENAI_API_KEY
-printf '\n'
-export OPENAI_API_KEY
-export OPENAI_MODEL=gpt-4.1-mini
-npm run dev:ai
-```
+| `AI_PROVIDER` | Server-side key | Optional model setting | Default model |
+|---|---|---|---|
+| `openai` (default) | `OPENAI_API_KEY` | `OPENAI_MODEL` | `gpt-4.1-mini` |
+| `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL` | `gemini-3.1-flash-lite` |
 
-Open `http://127.0.0.1:3000`. Analyze a CSV to see the original report and the preview beside it. Choose the measurement source if known, then select **Send to OpenAI and analyze**. Use `npm run dev:ai -- --port 3001` if the default port is busy. `OPENAI_MODEL` defaults to `gpt-4.1-mini`. The key is read only by the local process.
+### Test Gemini on a Mac
 
-Selecting Send shares allowlisted, anonymized shot readings, benchmark results, and selected settings with the external OpenAI API. The payload uses session-local shot numbers and generic club categories. It excludes names, file names, raw CSVs, and original shot identifiers. The request sets `store: false`. Review applicable API data controls before using real student measurements.
+1. Create and copy an API key for your free-tier project in [Google AI Studio](https://aistudio.google.com/api-keys). Google lists free-tier text input and output for [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/pricing#gemini-3.1-flash-lite). Your project's available models and rate limits apply.
+2. Open **Terminal** and run these commands to get the PR branch. If you already have the branch locally, open that folder and run `git pull` and `npm ci`.
+
+   ```sh
+   git clone --branch prototype/ai-golf-analyst https://github.com/kttdavid/golf-shot-analyzer.git
+   cd golf-shot-analyzer
+   npm ci
+   ```
+
+3. In the same Terminal window, paste this first line and press Return. At the prompt, paste the API key and press Return. The key is hidden while you enter it.
+
+   ```sh
+   printf 'Gemini API key: '; read -r -s GEMINI_API_KEY
+   ```
+
+   Then start the preview.
+
+   ```sh
+   export GEMINI_API_KEY
+   AI_PROVIDER=gemini npm run dev:ai
+   ```
+
+4. Open [the local preview](http://127.0.0.1:3000), analyze a synthetic CSV, and click **Send to Google Gemini and analyze**. The Gemini report appears beside the original report. Use `-- --port 3001` after `npm run dev:ai` if port 3000 is busy, then open port 3001.
+5. Press **Control+C** in Terminal to stop. To choose a model explicitly, run `AI_PROVIDER=gemini GEMINI_MODEL=gemini-3.1-flash-lite npm run dev:ai` and replace the model ID with a Gemini text model your project can access that supports structured output.
+
+To use OpenAI, enter and export `OPENAI_API_KEY` in the same way and run `AI_PROVIDER=openai npm run dev:ai`. Use an OpenAI Responses API model that supports Structured Outputs.
+
+Selecting Send shares allowlisted, anonymized shot readings, benchmark results and settings with the named provider. The payload uses session-local shot numbers and generic club categories. It excludes names, filenames, raw CSVs and original shot identifiers. OpenAI requests use `store: false`. Google may use free-tier submissions to improve its products, so use synthetic data when trying Gemini Free Tier. [Gemini API terms](https://aistudio.google.com/docs/terms)
 
 The loopback JSON endpoint `POST /api/ai-analysis` limits groups, shots and bytes. It sends the app’s normalized readings, player settings, official assessments and qualitative notes from the Golf Science Knowledge Base and TrackMan Parameter Explanation. The model writes its own English and Traditional Chinese coaching report and may identify different priorities or associations than the rule-based report.
 
 Each statement carries evidence references. The server checks the referenced group, shots and fields, inserts the actual readings and official results, and rejects unverified numeric text or missing evidence for a focus. Stronger association labels require contrasting same-club shots with usable readings for both the factor and a ball outcome. The server flags uncertain provenance, including potentially calculated spin axis, in the cited measurements. The citation check verifies the data behind the prose. Qualitative golf judgment and translation quality still require review.
 
-The regular `npm run dev` server and the static Sites build exclude the preview endpoint and interface. Tests use a mocked SDK transport and need no API key. The preview is for local review.
+The regular `npm run dev` server and the static Sites build exclude the preview endpoint and interface. Tests mock both providers and need no API key. The preview is for local review.
 
 ## Glossary animations
 

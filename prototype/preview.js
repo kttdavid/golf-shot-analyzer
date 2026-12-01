@@ -1,6 +1,9 @@
 /* Loaded only by the local opt-in server. The original report still renders first. */
 (function () {
   const pair = (en, zh) => ({ en, zh });
+  const gemini = document.currentScript?.dataset.provider === "gemini";
+  const providerName = gemini ? "Google Gemini" : "OpenAI";
+  const keyName = gemini ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
   function element(tag, className) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -60,7 +63,7 @@
   }
 
   const errors = {
-    not_configured: pair("Set OPENAI_API_KEY on the local server and restart the preview.", "請在本機伺服器設定 OPENAI_API_KEY，再重新啟動預覽。"),
+    not_configured: pair(`Set ${keyName} on the local server and restart the preview.`, `請在本機伺服器設定 ${keyName}，再重新啟動預覽。`),
     invalid_model_report: pair("The AI response could not be verified. The original report is available.", "AI 回覆未能通過驗證。仍可查看原始報告。"),
     invalid_session: pair("This session could not be submitted. The preview accepts up to 60 shots and four club groups.", "無法提交這組資料。預覽最多接受 60 球和四組球桿。"),
     session_too_large: pair("This session exceeds the preview’s upload limit.", "這組資料超出預覽的上傳上限。"),
@@ -83,9 +86,11 @@
     grid.append(original, side);
     root.append(grid);
     side.append(withCopy("h2", pair("AI Analysis Preview", "AI 分析預覽")),
-      withCopy("p", pair("Choosing Send to OpenAI sends anonymized shot measurements, selected settings, and assessment results to an external API. Filenames, names, and raw CSVs are excluded.",
-        "選擇傳送至 OpenAI 後，匿名化的擊球量測、所選設定和評估結果會傳到外部 API。傳送內容不含檔名、姓名或原始 CSV。"), "mut"),
-      withCopy("p", pair("Shot numbers refer to this session after import and filtering.", "球號以匯入及篩選後的順序為準。"), "mut"));
+      withCopy("p", pair(`Sending for analysis shares anonymized shot measurements, selected settings, and assessment results with ${providerName}. Filenames, names, and raw CSVs are excluded.`,
+        `傳送分析後，${providerName} 會收到匿名化的擊球量測、所選設定和評估結果。傳送內容不含檔名、姓名或原始 CSV。`), "mut"));
+    if (gemini) side.append(withCopy("p", pair("Google may use free-tier requests to improve its products. Use a synthetic CSV for your first test.",
+      "Google 可能會使用免費方案的請求內容來改善產品。首次測試請使用合成 CSV。"), "mut"));
+    side.append(withCopy("p", pair("Shot numbers refer to this session after import and filtering.", "球號以匯入及篩選後的順序為準。"), "mut"));
     const source = element("select");
     source.id = "ai-source-mode";
     for (const [value, label] of [
@@ -102,7 +107,7 @@
     }
     const sourceLabel = withCopy("label", pair("Measurement source", "量測來源"));
     sourceLabel.htmlFor = source.id;
-    const button = withCopy("button", pair("Send to OpenAI and analyze", "傳送至 OpenAI 並分析"), "btn");
+    const button = withCopy("button", pair(`Send to ${providerName} and analyze`, `傳送至 ${providerName} 並分析`), "btn");
     button.type = "button";
     const status = element("p", "mut");
     status.setAttribute("role", "status");

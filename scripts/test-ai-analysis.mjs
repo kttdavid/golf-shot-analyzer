@@ -228,8 +228,19 @@ const post = (url, input, headers = {}) => fetch(url, {
   method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(input),
 });
 
+function setEnvironment(t, values) {
+  const before = Object.keys(values).map(key => [key, process.env[key]]);
+  Object.assign(process.env, values);
+  t.after(() => {
+    for (const [key, value] of before) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
 test("loopback endpoint rejects wrong method, origin, media, size and schema", async t => {
-  const url = await httpTest(t, { client: mock(() => assert.fail("Unexpected API call")) });
+  const url = await httpTest(t, { provider: "openai", client: mock(() => assert.fail("Unexpected API call")) });
   assert.equal((await fetch(url)).status, 405);
   assert.equal((await post(url, baseline, { origin: "https://external.invalid" })).status, 403);
   assert.equal((await post(url, baseline, { "content-type": "text/plain" })).status, 415);
@@ -238,10 +249,13 @@ test("loopback endpoint rejects wrong method, origin, media, size and schema", a
 });
 
 test("without a key the endpoint returns a safe setup error", async t => {
-  const url = await httpTest(t, { apiKey: "" });
-  const response = await post(url, baseline);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "not_configured" });
+  for (const provider of ["openai", "gemini"]) {
+    const url = await httpTest(t, { provider, apiKey: "" });
+    const response = await post(url, baseline);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "not_configured" });
+  }
+  assert.throws(() => createAnalysisEndpoint({ provider: "unknown" }), /Set AI_PROVIDER/);
 });
 
 test("official SDK sends a Responses request and mock transport returns a validated report", async t => {
@@ -258,10 +272,71 @@ test("official SDK sends a Responses request and mock transport returns a valida
       type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(report), annotations: [] }],
     }] });
   } });
-  const url = await httpTest(t, { client, model: "gpt-4.1-mini" });
+  const url = await httpTest(t, { provider: "openai", client, model: "gpt-4.1-mini" });
   const response = await post(url, baseline, { origin: new URL(url).origin });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.match((await response.json()).evidence[0].copy.en, /Shot 1.*198 yd/);
   assert.ok(requested);
+});
+
+test("Google GenAI sends the shared prompt and schema and returns verified bilingual citations", async t => {
+  setEnvironment(t, {
+    AI_PROVIDER: "gemini", GEMINI_API_KEY: "mock-gemini-key", GEMINI_MODEL: "",
+    OPENAI_API_KEY: "mock-other-key", OPENAI_MODEL: "mock-other-model",
+  });
+  const fetchLocal = globalThis.fetch;
+  let requested = false;
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === "127.0.0.1") return fetchLocal(input, options);
+    assert.equal(url.href, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent");
+    const request = input instanceof Request ? input : new Request(input, options);
+    assert.equal(request.headers.get("x-goog-api-key"), "mock-gemini-key");
+    const body = await request.json();
+    assert.deepEqual(JSON.parse(body.contents[0].parts[0].text), baseline);
+    assert.match(body.systemInstruction.parts[0].text, /functional Normal Shot Draw or Fade/);
+    assert.equal(body.generationConfig.responseMimeType, "application/json");
+    const schema = body.generationConfig.responseJsonSchema;
+    assert.equal(schema.additionalProperties, false);
+    assert.equal(schema.properties.improvement_focuses.maxItems, 2);
+    assert.match(JSON.stringify(schema), /"enum":\["shot"\]/);
+    assert.doesNotMatch(JSON.stringify(schema), /"\$schema"|"const"|"maxLength"/);
+    requested = true;
+    return Response.json({ candidates: [{
+      finishReason: "STOP", content: { role: "model", parts: [{ text: JSON.stringify(report) }] },
+    }] });
+  });
+  const url = await httpTest(t);
+  const response = await post(url, baseline);
+  assert.equal(response.status, 200);
+  const actual = await response.json();
+  assert.match(actual.evidence[0].copy.en, /Shot 1.*198 yd/);
+  assert.match(actual.evidence[0].copy.zh, /第 1 球.*198 碼/);
+  assert.ok(requested);
+});
+
+test("Gemini honors its configured model and rejects ungrounded, truncated or blocked reports", async t => {
+  setEnvironment(t, { GEMINI_MODEL: "gemini-configured-model" });
+  const unsupported = structuredClone(report);
+  unsupported.evidence[0].evidence[0].shot = 59;
+  let response;
+  let requestedModel;
+  const client = { models: { generateContent: async request => {
+    requestedModel = request.model;
+    return response;
+  } } };
+  const url = await httpTest(t, { provider: "gemini", client });
+  for (const invalid of [
+    { candidates: [{ finishReason: "STOP" }], text: JSON.stringify(unsupported) },
+    { candidates: [{ finishReason: "STOP" }], text: "{incomplete" },
+    { candidates: [{ finishReason: "MAX_TOKENS" }], text: JSON.stringify(report) },
+    { promptFeedback: { blockReason: "SAFETY" } },
+  ]) {
+    response = invalid;
+    const actual = await post(url, baseline);
+    assert.equal(requestedModel, "gemini-configured-model");
+    assert.equal(actual.status, 502);
+    assert.deepEqual(await actual.json(), { error: "invalid_model_report" });
+  }
 });

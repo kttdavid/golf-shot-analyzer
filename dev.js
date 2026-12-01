@@ -29,7 +29,8 @@ async function start() {
   if (aiEnabled && host !== "127.0.0.1" && host !== "localhost") {
     throw new Error("The AI preview must bind to a loopback address.");
   }
-  const analysis = aiEnabled ? (await import("./prototype/ai-analysis.mjs")).createAnalysisEndpoint() : null;
+  const provider = process.env.AI_PROVIDER || "openai";
+  const analysis = aiEnabled ? (await import("./prototype/ai-analysis.mjs")).createAnalysisEndpoint({ provider }) : null;
   http.createServer((request, response) => {
     const pathname = new URL(request.url, "http://localhost").pathname;
     if (analysis && pathname === "/api/ai-analysis") {
@@ -62,7 +63,7 @@ async function start() {
       if (aiEnabled && relativePath === "index.html") {
         response.end(content.toString("utf8")
           .replace("</head>", '<link rel="stylesheet" href="/ai-preview.css">\n</head>')
-          .replace("</body>", '<script src="/ai-payload.js"></script><script src="/ai-preview.js"></script>\n</body>'));
+          .replace("</body>", () => `<script src="/ai-payload.js"></script><script src="/ai-preview.js" data-provider="${provider}"></script>\n</body>`));
       } else {
         response.end(content);
       }
