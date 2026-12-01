@@ -257,7 +257,7 @@
   function playerFocus(result, item, hand) {
     const outcome = practiceOutcomes[item.dimension];
     const outcomeField = { carry: 'carry', height: 'apex', landing: 'offline', start: 'launch_dir', curve: 'spin_axis' }[item.dimension];
-    const goal = outcomeGoal(result?.method === 'TARGET_GUIDED' ? result.target : null);
+    const goal = outcomeGoal(result?.target);
     const fallback = goal ?? pair('Next session, use the same club and target to compare ' + outcome.en + ' with this session.',
       '下次練習用同一支球桿和目標，比較' + outcome.zh + '是否改善。');
     const recommendations = (result?.recommendations ?? []).map(idea => {
@@ -301,13 +301,14 @@
         ?? idea.example.readings.find(reading => idea.responsiveFields.includes(reading.field));
       const changed = new Set(idea.references.map(item => item.field));
       const example = linkedReadings(idea.example, hand, reading => changed.has(reading.field) || reading === response);
-      const closer = idea.kind === 'TARGET_GUIDED' && result.coverage.betterMisses
+      const coverage = result.factors.find(item => item.factor === idea.factor)?.coverage;
+      const closer = idea.kind === 'TARGET_GUIDED' && coverage?.betterMisses
         ? pair('The comparison includes closer shots that still missed the goal.', '對照組包含較接近目標但仍未達標的球。') : null;
       const reason = join([referenceLabels[idea.kind], closer, example].filter(Boolean));
       const objective = idea.provisional
         ? pair('Next session, check whether the same relationship repeats for ' + outcome.en + '.',
           '下次練習再確認' + outcome.zh + '是否重現相同的量測關聯。')
-        : goal ?? pair('Next session, compare ' + outcome.en + ' alongside this observed reference (' + reference.en + ').',
+        : (idea.kind === 'TARGET_GUIDED' ? goal : null) ?? pair('Next session, compare ' + outcome.en + ' alongside this observed reference (' + reference.en + ').',
           '下次練習對照' + outcome.zh + '及本次實測參考（' + reference.zh + '）。');
       return { direction, reason, objective };
     });
@@ -380,7 +381,8 @@
       observed.push(pair('Measured differences. No reliable paired delivery differences were available.',
         '量測差異。沒有可靠的成對擊球差異可供比較。'));
     }
-    const facts = result?.method === 'TARGET_GUIDED' ? result.target : null;
+    const usesTargetGuidance = ['TARGET_GUIDED', 'MIXED'].includes(result?.method);
+    const facts = usesTargetGuidance ? result.target : null;
     if (facts) {
       const measured = join(facts.measurements.map(({ field, value }) => {
         const shown = evidenceReading(value, field, hand), label = impactLabels[field];
@@ -433,15 +435,21 @@
       notes.push(pair('Shot ' + speedPair.affectedShot + ' projects to ' + estimate.en + ' at the comparison transfer ratio. Its measured ball speed was ' + measured.en + '.',
         '以對照球的球速轉換比例估算，第 ' + speedPair.affectedShot + ' 球的球速為 ' + estimate.zh + '，實測為 ' + measured.zh + '。'));
     }
-    if (result?.method === 'TARGET_GUIDED') {
-      notes.push(pair('Reference coverage: ' + result.coverage.successful + ' on-goal shots and '
-        + result.coverage.betterMisses + ' closer shots that still missed the goal.',
-      '參考球覆蓋範圍：' + result.coverage.successful + ' 球達標，' + result.coverage.betterMisses + ' 球較接近目標但仍未達標。'));
-      if (result.supported.length > 1) notes.push(uncertaintyCopy.COMPETING_FACTORS);
+    if (usesTargetGuidance) {
+      notes.push(pair('On-goal shots in this session: ' + result.coverage.successful + '.',
+        '本次達標球數：' + result.coverage.successful + ' 球。'));
+      for (const { factor, coverage, method } of result.factors.filter(item => item.comparisons.length)) {
+        const name = impactLabels[factor];
+        const label = referenceLabels[method === 'RELATIVE' ? 'COMPARISON_SUPPORTED' : coverage.betterMisses ? 'TARGET_GUIDED' : 'PRELIMINARY'];
+        notes.push(pair(name.en + ' · ' + label.en + ' ' + coverage.affected + ' affected shots and ' + coverage.baseline
+          + ' baseline shots (' + coverage.betterMisses + ' closer shots that still missed the goal).',
+        name.zh + ' · ' + label.zh + ' ' + coverage.affected + ' 球受影響、' + coverage.baseline
+          + ' 球作為基準（其中 ' + coverage.betterMisses + ' 球較接近目標但仍未達標）。'));
+      }
+    } else if (result) {
+      notes.push(pair('Comparison groups: ' + result.coverage.affected + ' affected shots and ' + result.coverage.baseline + ' baseline shots.',
+        '對照覆蓋範圍：' + result.coverage.affected + ' 球受影響，' + result.coverage.baseline + ' 球作為基準。'));
     }
-    if (result) notes.push(pair('Comparison groups: ' + result.coverage.affected + ' affected shots and '
-      + result.coverage.baseline + ' baseline shots.',
-    '對照覆蓋範圍：' + result.coverage.affected + ' 球受影響，' + result.coverage.baseline + ' 球作為基準。'));
     if (primary) {
       const n = primary.isolated.length;
       notes.push(pair(n + ' independent comparisons support the primary factor.',

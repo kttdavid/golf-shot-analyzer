@@ -180,7 +180,67 @@ export function testPhase3b(vm, context) {
   assert.match(combined.html, /提高動態仰角，並提高一致性/);
   const unexplainedLow = run(changed(lowPattern, () => ({ dynamic_loft_deg: null, attack_angle_deg: null })), { height: "mid" });
   assert.deepEqual(recommendations(unexplainedLow, "height"), []);
+  assert.equal(evidence(unexplainedLow, "height").method, "RELATIVE");
+  assert.match(unexplainedLow.html, /raise apex toward the lower edge.*75 ft at the recorded club speeds/);
+  assert.match(unexplainedLow.html, /彈道最高點提高至接近所選高度區間的下限/);
   verifyReport(unexplainedLow);
+
+  // The two successful shots have usable strike data but lack the readings needed
+  // to compare loft. Closer misses can inform loft without establishing Primary.
+  const completeHeightPeers = changed(lowPattern, (row, i) => ({
+    club_speed_mph: 80, ball_speed_mph: 113, impact_offset_mm: 0, impact_height_mm: 0,
+    height_ft: i < 4 ? 45 : i < 8 ? 63 : 90,
+    launch_angle_deg: i < 4 ? 8 : i < 8 ? 14 : 18.7,
+    dynamic_loft_deg: i < 4 ? 10 : i < 8 ? 19 : 24.8,
+  }));
+  const completeHeight = run(completeHeightPeers, { height: "mid" });
+  assert.deepEqual(evidence(completeHeight, "height").supported, ["dyn_loft"]);
+  assert.equal(evidence(completeHeight, "height").factors.find(item => item.factor === "dyn_loft").comparisons.length, 2);
+  assert.equal(evidence(completeHeight, "height").recommendations[0].kind, "COMPARISON_SUPPORTED");
+  verifyReport(completeHeight);
+  for (const missing of ["dynamic_loft_deg", "launch_angle_deg"]) {
+    const rows = changed(completeHeightPeers, (row, i) => i < 8 ? {} : { [missing]: null });
+    const partial = run(rows, { height: "mid" });
+    const height = evidence(partial, "height");
+    assert.deepEqual(partial.decision.priorities, completeHeight.decision.priorities);
+    assert.deepEqual(partial.decision.findings.filter(item => item.dimension === "height" || item.dimension === "apex"),
+      completeHeight.decision.findings.filter(item => item.dimension === "height" || item.dimension === "apex"));
+    assert.deepEqual(height.supported, ["dyn_loft"]);
+    assert.equal(height.primary, null);
+    assert.equal(height.recommendations[0].kind, "TARGET_GUIDED");
+    assert.equal(height.recommendations[0].direction, "INCREASE");
+    const loft = height.factors.find(item => item.factor === "dyn_loft");
+    assert.deepEqual(loft.isolated, []);
+    assert.equal(loft.comparisons.length, 4);
+    assert.equal(new Set(loft.comparisons.map(item => item.baselineId)).size, 4);
+    assert.ok(loft.comparisons.every(item => item.affectedShot <= 4 && item.baselineShot >= 5 && item.baselineShot <= 8));
+    assert.match(partial.html, /Target-guided.*closer shots that still missed the goal/);
+    assert.match(partial.html, /依球路目標判斷。.*較接近目標但仍未達標/);
+    assert.deepEqual(run([...rows].reverse(), { height: "mid" }).evidence, partial.evidence);
+    verifyReport(partial);
+  }
+  const exactNoOnGoal = changed(completeHeightPeers, (row, i) => i < 8 ? {} : ({
+    height_ft: 63, launch_angle_deg: 14, dynamic_loft_deg: 19,
+  }));
+  const exactNoOnGoalResult = evidence(run(exactNoOnGoal, { height: "mid" }), "height");
+  assert.equal(exactNoOnGoalResult.primary, null);
+  assert.equal(exactNoOnGoalResult.coverage.successful, 0);
+  assert.equal(exactNoOnGoalResult.recommendations[0].kind, "TARGET_GUIDED");
+  assert.equal(exactNoOnGoalResult.recommendations[0].direction, "INCREASE");
+
+  const mixedReferences = run(changed(completeHeightPeers, (row, i) => i < 8 ? {} : ({
+    height_ft: 95, club_speed_mph: 85, ball_speed_mph: 120, dynamic_loft_deg: null,
+  })), { height: "mid" });
+  const mixedHeight = evidence(mixedReferences, "height");
+  assert.equal(mixedHeight.method, "MIXED");
+  assert.equal(mixedHeight.primary, null);
+  assert.deepEqual(mixedHeight.recommendations.map(({ factor, kind }) => [factor, kind]), [
+    ["dyn_loft", "TARGET_GUIDED"], ["club_speed", "COMPARISON_SUPPORTED"],
+  ]);
+  assert.match(mixedReferences.html, /Dynamic loft · Target-guided/);
+  assert.match(mixedReferences.html, /Club speed · Comparison-supported/);
+  verifyReport(mixedReferences);
+  console.log("Phase 3B coverage QA: partial loft and launch references, complete references, mixed methods, no on-goal shots, and bilingual outcome-only fallback passed.");
 
   const oneOnGoal = changed(lowPattern, (row, i) => i !== 8 ? {} : ({
     height_ft: 59, launch_angle_deg: 12, dynamic_loft_deg: 16,
@@ -297,6 +357,18 @@ export function testPhase3b(vm, context) {
   const nearRight = run(changed(allRight, () => ({ face_angle_deg: .9, launch_direction_deg: .7, offline: 3 })), { shape: "Straight" });
   assert.ok(nearRight.decision.priorities.some(item => item.dimension === "shape"));
   assert.ok(Object.values(nearRight.evidence).every(item => item.recommendations.length === 0));
+  const unrelatedStartGoal = run(changed(e1Fixture.rows, () => ({
+    launch_direction_deg: 3.6, face_angle_deg: 4.5, club_path_deg: .1, spin_axis_deg: .2,
+    impact_offset_mm: null, ball_speed_mph: null, offline: 5,
+  })), { shape: "Straight" });
+  assert.ok(unrelatedStartGoal.decision.findings.some(item => item.type === "PATTERN_PROBLEM"
+    && ["start", "shape"].includes(item.dimension)));
+  const unrelatedCarry = evidence(unrelatedStartGoal, "carry");
+  assert.equal(unrelatedCarry.target, null);
+  assert.deepEqual(unrelatedCarry.recommendations, []);
+  assert.match(unrelatedStartGoal.report.cards.find(card => card.id === selected(unrelatedStartGoal, "carry").id).player.fallback.en,
+    /compare carry distance/);
+  verifyReport(unrelatedStartGoal);
   const pathOnly = changed(directionBase, (row, i) => i < 8 ? {} : ({
     ...arcGeometry(2, -6, 49, 54), launch_direction_deg: -.6, spin_axis_deg: 15, offline: 23,
   }));

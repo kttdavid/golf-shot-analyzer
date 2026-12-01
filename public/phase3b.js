@@ -38,13 +38,14 @@
       && dimensions.has(item.dimension) && item.shotIds.some(id => ids.has(id)));
   }
 
-  function acceptedPeer(priority, row, pattern) {
-    switch (priority.dimension) {
-      case 'height': return row.heightClass != null && row.heightClass === priority.details.goal?.target;
+  function acceptedPeer(dimension, row, pattern) {
+    switch (dimension) {
+      case 'height': return row.heightClass != null && row.heightClass === pattern.scope?.heightTarget;
       case 'landing': return row.officialAccuracy === 'on_target';
       case 'start': return row.pattern?.startSide === 0;
       case 'curve': return row.pattern?.curveSide === 0;
       case 'carry': return valid(row, 'carry') && pattern.scope?.carryTarget > 0 && row.carry >= pattern.scope.carryTarget;
+      case 'shape': return row.pattern?.shape === pattern.scope?.shapeTarget;
       default: return false;
     }
   }
@@ -64,7 +65,7 @@
     const pattern = patterns.find(item => item.dimension === priority.dimension);
     const baseline = rows.filter(row => !selected.has(row.id) && (priority.dimension === 'shape'
       ? row.pattern?.shape === priority.details.target && valid(row, 'launch_dir') && valid(row, 'spin_axis')
-      : baselineIds.has(row.id) || (!baselineIds.size && pattern && acceptedPeer(priority, row, pattern))));
+      : baselineIds.has(row.id) || (!baselineIds.size && pattern && acceptedPeer(priority.dimension, row, pattern))));
     return { affected, baseline };
   }
 
@@ -72,13 +73,14 @@
     const straightStart = patterns.find(item => item.dimension === 'start' && item.scope?.shapeTarget === 'Straight');
     const pattern = (priority.dimension === 'shape' ? straightStart : null)
       ?? patterns.find(item => item.dimension === priority.dimension)
-      ?? patterns.find(item => item.dimension === 'start' || item.dimension === 'curve');
+      ?? (['shape', 'start', 'curve', 'landing', 'repeatability'].includes(priority.dimension)
+        ? patterns.find(item => item.dimension === 'start' || item.dimension === 'curve') : null);
     if (!pattern) return null;
     const { dimension, variant, scope } = pattern;
     const field = OUTCOME[dimension];
     if (!field) {
       if (dimension !== 'shape' || scope?.shapeTarget !== 'Straight' || !['Pull', 'Push'].includes(variant)) return null;
-      return { field: 'launch_dir', side: variant === 'Push' ? 1 : -1, ids: pattern.shotIds,
+      return { field: 'launch_dir', side: variant === 'Push' ? 1 : -1, pattern, ids: pattern.shotIds,
         edge: () => context.startBoundary, source: 'STRAIGHT_GOAL' };
     }
     if (dimension === 'height') {
@@ -86,20 +88,20 @@
       if (!order.includes(variant) || !order.includes(scope?.heightTarget) || variant === scope.heightTarget) return null;
       const side = order.indexOf(variant) < order.indexOf(scope.heightTarget) ? -1 : 1;
       const index = scope.heightTarget === 'high' || (scope.heightTarget === 'medium' && side > 0) ? 1 : 0;
-      return { field, side, ids: pattern.shotIds, edge: row => row.heightBand?.[index], source: 'CLUB_SPEED_APEX_BAND' };
+      return { field, side, pattern, ids: pattern.shotIds, edge: row => row.heightBand?.[index], source: 'CLUB_SPEED_APEX_BAND' };
     }
     if (dimension === 'start' && scope?.shapeTarget === 'Straight') {
-      return { field, side: variant, ids: pattern.shotIds, edge: () => context.startBoundary, source: 'STRAIGHT_GOAL' };
+      return { field, side: variant, pattern, ids: pattern.shotIds, edge: () => context.startBoundary, source: 'STRAIGHT_GOAL' };
     }
     if (dimension === 'curve' && scope?.shapeTarget === 'Straight') {
-      return { field, side: variant, ids: pattern.shotIds, edge: () => context.curveBoundary, source: 'STRAIGHT_GOAL' };
+      return { field, side: variant, pattern, ids: pattern.shotIds, edge: () => context.curveBoundary, source: 'STRAIGHT_GOAL' };
     }
     if (dimension === 'landing') {
-      return { field, side: variant, ids: pattern.shotIds,
+      return { field, side: variant, pattern, ids: pattern.shotIds,
         edge: row => valid(row, 'carry') ? row.carry * context.landingFraction : null, source: 'LANDING_CORRIDOR' };
     }
     if (dimension === 'carry' && Number.isFinite(scope?.carryTarget)) {
-      return { field, side: -1, ids: pattern.shotIds, edge: () => scope.carryTarget, source: 'CARRY_GOAL' };
+      return { field, side: -1, pattern, ids: pattern.shotIds, edge: () => scope.carryTarget, source: 'CARRY_GOAL' };
     }
     return null;
   }
@@ -126,24 +128,73 @@
     return Math.max(floor, Math.abs(edge) * (target.field === 'offline' ? fraction / context.landingFraction : fraction));
   }
 
-  function targetGroup(relative, target, readings, context) {
-    const successful = relative.baseline.length;
-    const hasPairs = Object.values(FACTORS).some(fields => relative.baseline.filter(row => pairHas(row, row, fields)).length >= 2);
-    if (!target || hasPairs) return { ...relative, method: 'RELATIVE', successful };
-    let split = 0, widest = 0;
+  function targetSplits(readings, target, context) {
+    if (!target) return [];
+    const splits = [];
     for (let i = 1; i < readings.length; i++) {
       const a = readings[i - 1], b = readings[i];
       const separation = b.gap - a.gap - halfStep(a.row, target.field) - halfStep(b.row, target.field);
-      if (separation > widest && separation >= minimumSeparation(target, b.edge, context)
-        && i + successful >= 2 && readings.length - i >= 2) {
-        widest = separation;
-        split = i;
+      if (separation > 0 && separation >= minimumSeparation(target, b.edge, context) && readings.length - i >= 2) {
+        splits.push({ i, separation });
       }
     }
-    if (!split) return { ...relative, method: 'TARGET_GUIDED', successful };
-    return { affected: readings.slice(split).map(item => item.row),
-      baseline: [...relative.baseline, ...readings.slice(0, split).map(item => item.row)],
-      method: 'TARGET_GUIDED', successful, betterMisses: split };
+    return splits.sort((a, b) => b.separation - a.separation || a.i - b.i).map(item => item.i);
+  }
+
+  function comparisonReadings(factor, a, b, priority, context) {
+    if (!pairHas(a, b, FACTORS[factor])) return false;
+    const dimension = priority.dimension, field = OUTCOME[dimension];
+    if (field && !pairHas(a, b, [field])) return false;
+    if (dimension === 'landing' && [a, b].some(row => row.offlineSource === 'modeled')) return false;
+    // Availability only. Direction, materiality and physical compatibility are
+    // checked later so measured contradictions do not become "missing" data.
+    if (dimension === 'carry' || dimension === 'height') {
+      const trajectory = pairHas(a, b, ['launch', 'apex']);
+      if (factor === 'aoa' || factor === 'dyn_loft') return trajectory;
+      if (factor === 'club_speed') return pairHas(a, b, ['ball_speed']);
+      return factor === 'contact' && (pairHas(a, b, ['ball_speed']) || (wood(context.clubClass) && trajectory));
+    }
+    const spin = dimension !== 'start' && pairHas(a, b, ['spin_axis']);
+    const first = dimension === 'landing' ? flightRoute(a, context) : null;
+    const route = first?.method && first.method === flightRoute(b, context)?.method;
+    if (factor === 'contact') return wood(context.clubClass) && (spin || route);
+    if (factor !== 'face_angle' && factor !== 'path') return false;
+    const start = dimension !== 'curve' && context.clubClass && !context.wedge
+      && pairHas(a, b, ['launch_dir', 'face_angle', 'path'])
+      && [a, b].every(row => row.faceReference === 'local' || (row.faceReference == null && referenceStrike(row, context)));
+    return a.faceReference === b.faceReference && a.faceReference !== 'center'
+      && (start || ((spin || route) && pairHas(a, b, ['face_angle', 'path'])));
+  }
+
+  function repeatedCoverage(affected, baseline, available) {
+    const affectedIds = new Set(), baselineIds = new Set();
+    for (const a of affected) for (const b of baseline) {
+      if (!available(a, b)) continue;
+      affectedIds.add(a.id);
+      baselineIds.add(b.id);
+      // In a bipartite group, coverage on two vertices of each side guarantees
+      // two disjoint pairs. Evidence itself still uses the full matching below.
+      if (affectedIds.size >= 2 && baselineIds.size >= 2) return true;
+    }
+    return false;
+  }
+
+  function factorGroup(factor, relative, target, readings, splits, priority, context) {
+    const available = (a, b) => comparisonReadings(factor, a, b, priority, context);
+    if (!target || repeatedCoverage(relative.affected, relative.baseline, available)) return relative;
+    const targetAvailable = (a, b) => available(a, b) && (target.field !== 'apex' || pairHas(a, b, ['ball_speed']));
+    for (const split of splits) {
+      const worse = readings.slice(split).map(item => item.row);
+      const closer = readings.slice(0, split).map(item => item.row);
+      const affectedSet = new Set(worse);
+      const refs = [...new Set([...relative.baseline, ...closer])].filter(row => !affectedSet.has(row));
+      if (!repeatedCoverage(worse, refs, targetAvailable)) continue;
+      const affected = worse.filter(a => refs.some(b => targetAvailable(a, b)));
+      const baseline = refs.filter(b => affected.some(a => targetAvailable(a, b)));
+      const betterMisses = baseline.filter(b => closer.includes(b)).length;
+      if (betterMisses) return { ...relative, affected, baseline, method: 'TARGET_GUIDED', betterMisses };
+    }
+    return { ...relative, method: 'TARGET_GUIDED' };
   }
 
   function targetSummary(target, readings, context) {
@@ -521,11 +572,11 @@
     };
   }
 
-  function selectRecommendations(factors, priority, patterns, findings, group, profile, context) {
+  function selectRecommendations(factors, priority, patterns, findings, context) {
     const compare = (a, b) => Number(a.provisional) - Number(b.provisional)
       || b.comparisonCount - a.comparisonCount || b.controlledCount - a.controlledCount
       || b.responsiveFields.length - a.responsiveFields.length;
-    const ranked = factors.map(item => recommendation(item, priority, patterns, findings, group, profile, context))
+    const ranked = factors.map(({ candidate, group, profile }) => recommendation(candidate, priority, patterns, findings, group, profile, context))
       .filter(Boolean).sort(compare);
     const selected = [];
     // Keep equal evidence together. If a tie cannot fit, leave those slots to the outcome goal.
@@ -542,9 +593,9 @@
   function uncertainty(primary, supported, group, measured, uncertainMagnitude, inconsistentLaunch) {
     if (primary) return null;
     if (inconsistentLaunch) return 'INCOMPATIBLE_LAUNCH';
-    if (group.method === 'TARGET_GUIDED') return 'TARGET_GUIDED_ONLY';
-    if (!group.affected.length || !group.baseline.length) return 'NO_BASELINE';
     if (supported.length > 1) return 'COMPETING_FACTORS';
+    if (group.method === 'TARGET_GUIDED') return 'TARGET_GUIDED_ONLY';
+    if (!group.affected || !group.baseline) return 'NO_BASELINE';
     if (supported.some(item => item.opposed)) return 'CONFLICTING_EVIDENCE';
     if (supported.some(item => item.factor === 'club_speed' && item.comparisons.length >= 2
       && item.comparisons.filter(pair => pair.speedEffect.includesMeasured).length < 2)) return 'UNEXPLAINED_SPEED_RESPONSE';
@@ -559,37 +610,52 @@
     for (const row of context.rows) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
     const rows = context.rows.filter(row => counts.get(row.id) === 1).sort(order);
     const patterns = relevantPatterns(priority, findings, observationsForClub);
-    const relative = comparisonGroup(priority, rows, patterns) ?? { affected: [], baseline: [] };
+    const comparison = comparisonGroup(priority, rows, patterns) ?? { affected: [], baseline: [] };
     const target = patternTarget(priority, patterns, context);
-    const readings = targetReadings(target, rows);
-    const group = targetGroup(relative, target, readings, context);
+    const selected = new Set(comparison.affected.map(row => row.id));
+    const baseline = target ? rows.filter(row => !selected.has(row.id) && valid(row, target.field)
+      && Number.isFinite(target.edge(row)) && acceptedPeer(target.pattern.dimension, row, target.pattern)
+      && (target.field !== 'offline' || row.offlineSource !== 'modeled')) : comparison.baseline;
+    const relative = { ...comparison, baseline, method: 'RELATIVE', successful: baseline.length };
+    const onGoal = new Set(baseline);
+    const readings = targetReadings(target, rows).filter(item => !onGoal.has(item.row));
+    const splits = targetSplits(readings, target, context);
+    const factorGroups = Object.entries(FACTORS).map(([factor, fields]) => ({
+      factor, fields, group: factorGroup(factor, relative, target, readings, splits, priority, context),
+    }));
     const directional = ['landing', 'start', 'curve', 'repeatability', 'shape'].includes(priority.dimension);
-    const directionalIds = new Set([...relative.affected, ...group.baseline].map(row => row.id));
+    const directionalIds = new Set([...relative.affected, ...relative.baseline,
+      ...factorGroups.flatMap(({ group }) => [...group.affected, ...group.baseline])].map(row => row.id));
     const incompatible = directional ? rows.filter(row => directionalIds.has(row.id)
       && launchCompatibility(row, context) === 'CONTRADICTORY') : [];
     const inconsistentLaunch = incompatible.length > 0;
-    const profile = baselineProfile(group.baseline, context);
     const misses = new Map(priority.details.misses?.map(miss => [miss.id, miss]));
-    const candidates = new Map(Object.keys(FACTORS).map(factor => [factor, { measured: [], comparisons: [], isolated: [], opposed: false }]));
     const observations = new Map(Object.keys(GEOMETRY).map(key => [key, []]));
     const radiusInContext = row => !context.radiusReference
       || (row.swing_radius >= context.radiusReference[0] && row.swing_radius <= context.radiusReference[1]);
-    const withheldRadius = new Map(group.affected.filter(row => Number.isFinite(row.swing_radius) && !valid(row, 'swing_radius'))
+    const affectedRows = [...new Set([...relative.affected, ...factorGroups.flatMap(({ group }) => group.affected)])];
+    const withheldRadius = new Map(affectedRows.filter(row => Number.isFinite(row.swing_radius) && !valid(row, 'swing_radius'))
       .map(row => [row.id, { id: row.id, reason: 'UNRELIABLE_READING' }]));
-    const pairs = [];
+    const pairDetails = new Map(), profiles = new Map();
     let uncertainMagnitude = false;
-    for (const a of group.affected) for (const b of group.baseline) {
-      const channels = outcome(a, b, priority, misses.get(a.id), context);
-      const fieldsSeen = [], materialFields = [];
-      for (const [factor, fields] of Object.entries(FACTORS)) {
+    const evaluated = factorGroups.map(({ factor, fields, group }) => {
+      if (!profiles.has(group.baseline)) profiles.set(group.baseline, baselineProfile(group.baseline, context));
+      const profile = profiles.get(group.baseline);
+      const observed = [], comparisons = [], controlsMatched = [];
+      let opposed = false;
+      for (const a of group.affected) for (const b of group.baseline) {
         const changes = fields.filter(field => delta(a, b, field)
           && (field !== 'face_angle' || a.faceReference === b.faceReference));
         if (!changes.length) continue;
-        fieldsSeen.push(...changes);
-        const candidate = candidates.get(factor);
-        candidate.measured.push(record(a, b, changes));
+        observed.push(record(a, b, changes));
         const material = changes.filter(field => contextualDeparture(a, field, profile[field], context));
-        materialFields.push(...material);
+        const pairKey = JSON.stringify([a.id, b.id]);
+        if (!pairDetails.has(pairKey)) pairDetails.set(pairKey, { a, b, changed: [], material: [] });
+        const detail = pairDetails.get(pairKey);
+        detail.changed.push(...changes);
+        detail.material.push(...material);
+
+        const channels = outcome(a, b, priority, misses.get(a.id), context);
         if (!channels.length || !pairHas(a, b, fields)) continue;
         // Without on-goal comparisons, compare trajectory at measured Ball Speed.
         // Flight targets remain outcome references and do not prescribe ideal delivery numbers.
@@ -599,55 +665,52 @@
         const compatible = responsesFor(factor, a, b, channels, context, material.length ? material : changes);
         const distance = channels[0] === 'carry' || channels[0] === 'apex';
         const corroborated = supportedResponses(compatible, a, b, profile, context);
-        const resolved = distance && !(corroborated.includes('ball_speed')
+        const responses = distance && !(corroborated.includes('ball_speed')
           || (corroborated.includes('launch') && corroborated.includes('apex'))) ? [] : corroborated;
-        // A geometry clue remains separate from a factor recommendation. It needs
-        // its own joint measurements and a resolved same-shot flight response.
-        if (resolved.length && changes.some(field => outsideBaseline(a, field, profile[field]))) {
+        // A geometry clue needs its own joint measurements and a resolved same-shot flight response.
+        if (responses.length && changes.some(field => outsideBaseline(a, field, profile[field]))) {
           for (const [key, linkedFactor] of Object.entries(GEOMETRY)) {
             if (linkedFactor !== factor || !geometryRelationship(key, a, b, profile)) continue;
             if (key === 'swing_radius' && (!radiusInContext(a) || !radiusInContext(b))) {
               withheldRadius.set(a.id, { id: a.id, reason: 'OUTSIDE_REFERENCE' });
               continue;
             }
-            observations.get(key).push(record(a, b, [key, factor], resolved));
+            observations.get(key).push(record(a, b, [key, factor], responses));
           }
         }
-        const speedEffect = factor === 'club_speed' && resolved.length ? measuredSpeedEffect(a, b, profile) : null;
-        if (compatible.length && (!material.length || !resolved.length || (factor === 'club_speed' && !speedEffect))) {
+        const speedEffect = factor === 'club_speed' && responses.length ? measuredSpeedEffect(a, b, profile) : null;
+        if (compatible.length && (!material.length || !responses.length || (factor === 'club_speed' && !speedEffect))) {
           uncertainMagnitude = true;
           continue;
         }
         if (!material.length) continue;
-        const responses = resolved;
         if (!responses.length) {
-          candidate.opposed ||= observedBridge(factor, a, b, channels, context) && isolated(factor, a, b, channels, context, profile);
+          opposed ||= observedBridge(factor, a, b, channels, context) && isolated(factor, a, b, channels, context, profile);
           continue;
         }
-        const comparison = { ...record(a, b, fields, responses), material, ...(speedEffect ? { speedEffect } : {}) };
-        candidate.comparisons.push(comparison);
+        const pair = { ...record(a, b, fields, responses), material, ...(speedEffect ? { speedEffect } : {}) };
+        comparisons.push(pair);
         if (group.method === 'RELATIVE' && (!speedEffect || speedEffect.includesMeasured)
           && isolated(factor, a, b, responses, context, profile)) {
           const controls = FIELD_ORDER.filter(field => !fields.includes(field)).map(field => ({
             field, affected: a[field], baseline: b[field], min: profile[field].min, max: profile[field].max,
           }));
-          candidate.isolated.push({ ...comparison, controls });
+          controlsMatched.push({ ...pair, controls });
         }
-
       }
-      if (fieldsSeen.length) {
-        const flight = priority.dimension === 'landing' ? [flightRoute(b, context), flightRoute(a, context)] : null;
-        pairs.push({
-          ...record(a, b, fieldsSeen, ['club_speed', 'ball_speed', 'launch', 'spin', 'launch_dir', 'spin_axis', 'apex', 'carry', 'offline']),
-          flight, changed: fieldsSeen, material: materialFields,
-        });
-      }
-    }
-    const factors = [...candidates].map(([factor, evidence]) => ({
-      factor, observed: independent(evidence.measured), comparisons: independent(evidence.comparisons),
-      isolated: independent(evidence.isolated), opposed: evidence.opposed,
-    }));
-    const measured = independent(pairs);
+      const coverage = { affected: group.affected.length, baseline: group.baseline.length,
+        successful: group.successful, betterMisses: group.betterMisses ?? 0 };
+      const candidate = { factor, observed: independent(observed), comparisons: independent(comparisons),
+        isolated: independent(controlsMatched), opposed, method: group.method, coverage };
+      return { candidate, group, profile };
+    });
+    const pairs = [...pairDetails.values()].sort((first, second) => order(first.a, second.a) || order(first.b, second.b));
+    const measured = independent(pairs.map(({ a, b, changed, material }) => ({
+      ...record(a, b, changed, ['club_speed', 'ball_speed', 'launch', 'spin', 'launch_dir', 'spin_axis', 'apex', 'carry', 'offline']),
+      flight: priority.dimension === 'landing' ? [flightRoute(b, context), flightRoute(a, context)] : null,
+      changed, material,
+    })));
+    const factors = evaluated.map(({ candidate }) => candidate);
     const supported = factors.filter(item => item.comparisons.length);
     const primary = !inconsistentLaunch && supported.length === 1 && !supported[0].opposed && supported[0].isolated.length >= 2 ? supported[0] : null;
     const geometry = [...observations].flatMap(([field, evidence]) => {
@@ -657,19 +720,23 @@
       if (directions.size !== 1) return [];
       return [{ field, level: comparisons.length >= 2 ? 'A' : 'B', comparisons }];
     });
-    const recommendations = inconsistentLaunch ? [] : selectRecommendations(supported, priority, patterns, findings, group, profile, context);
-    if (!inconsistentLaunch && group.method === 'TARGET_GUIDED' && !recommendations.length && !supported.length) {
+    const recommendations = inconsistentLaunch ? [] : selectRecommendations(evaluated, priority, patterns, findings, context);
+    const faceGroup = factorGroups.find(item => item.factor === 'face_angle').group;
+    if (directional && !inconsistentLaunch && faceGroup.method === 'TARGET_GUIDED' && !recommendations.length && !supported.length) {
       const startTarget = patternTarget({ dimension: 'start' }, patterns.filter(item => item.dimension === 'start'), context);
       const guide = startTarget ?? target;
       const focus = targetFaceFocus(guide, guide === target ? readings : targetReadings(guide, relative.affected), context);
       if (focus) recommendations.push(focus);
     }
+    const representative = factors.find(item => item.factor === recommendations[0]?.factor)
+      ?? supported[0] ?? factors.find(factor => factor.method === 'RELATIVE') ?? factors[0];
+    const methods = new Set(supported.map(item => item.method));
+    const method = methods.size > 1 ? 'MIXED' : representative.method;
     return { primary, factors, measured, supported: supported.map(item => item.factor), geometry, recommendations,
-      coverage: { affected: group.affected.length, baseline: group.baseline.length,
-        successful: group.successful, betterMisses: group.betterMisses ?? 0 },
-      method: group.method, target: targetSummary(target, readings, context),
+      coverage: representative.coverage, method, target: targetSummary(target, readings, context),
       incompatibleLaunch: incompatible.map(row => ({ shot: row.shot_no, face: row.face_angle, path: row.path, launch: row.launch_dir })),
-      uncertainty: uncertainty(primary, supported, group, measured, uncertainMagnitude, inconsistentLaunch), withheldRadius: [...withheldRadius.values()].sort(order) };
+      uncertainty: uncertainty(primary, supported, { ...representative.coverage, method }, measured, uncertainMagnitude, inconsistentLaunch),
+      withheldRadius: [...withheldRadius.values()].sort(order) };
   }
 
   function evaluate(decision, contexts) {
