@@ -17,8 +17,26 @@ Optional CSV `suspect_fields` entries can flag delivery or geometry readings for
 | Level | Evidence requirement |
 | --- | --- |
 | 1 · Observed Change | Record actual paired values for each trusted changed delivery channel. Include a single measured strike axis if its partner is missing. Observations can include differences within the baseline range and carry no attribution. |
-| 2 · Supported Association | Require a change beyond the measured baseline envelope, with sufficient baseline coverage, reported-precision resolution and a compatible same-shot flight response. Evaluate every relevant candidate independently. Several factors can qualify when they change together. |
+| 2 · Supported Association | Require a resolved delivery departure beyond the observed baseline and its existing metric-specific coaching band, with sufficient coverage and a compatible, resolved same-shot flight response. Evaluate each candidate independently. Several factors can qualify when they change together. |
 | 3 · Primary Impact Factor | Require two independent affected-versus-baseline pairs, a supported association, compatible face references, coverage and stable measured ranges for the other factors, and no supported competitor or contradicting matched comparison. One primary can qualify. Otherwise retain Not Determined and explain why. |
+
+### Effect magnitude
+
+The baseline envelope, decimal resolution, delivery magnitude and response corroboration are separate gates. The existing club and player-level Phase 2 delivery bands provide a conservative coaching screen outside the observed baseline range. Their use in this screen does not change the official verdict, estimate monitor repeatability, or establish how much a delivery variable caused the ball-flight result. An independent measured response must also depart from the corresponding baseline and agree with the club-specific relationship. Carry and apex require a measured ball-speed bridge or a linked change in launch and apex. Directional evidence requires a resolved start, spin-axis, or eligible lateral-route response.
+
+For Club Speed the comparison uses the peer's actual Ball Speed divided by Club Speed. Multiplying by the affected Club Speed asks what Ball Speed would be at that same transfer ratio. The resulting interval reflects the readings' decimal resolution. A projected effect must exceed the measured Ball Speed baseline envelope. Primary Club Speed also requires overlap between the projection and the measured affected Ball Speed in both independent comparisons. In E2 the projection can support a partial speed contribution while strike is independently supported and the full response cannot be attributed to speed alone. This is a same-session comparison and supplies no universal transfer coefficient.
+
+The two negative controls preserve the measurements of 108.00 → 107.98 mph or 0.00 → 0.02 mm alongside a large carry and ball-speed loss. These delivery changes cannot pass the effect gate. Their report retains the outcome and measurement difference for review. Geometry retains its own measured A/B evidence and stays outside the recommendation mechanism.
+
+### Recommendation selection
+
+Present the existing Phase 3A outcome first. Eligible recommendations need a supported association and an independently supported measurable improvement direction. Tie evidence is evaluated together. Rank non-provisional suggestions, independent pairs, controlled pairs, and corroborating responses before selecting up to two. There is no causal ranking based on raw numeric differences in different units. When a tied group exceeds the remaining capacity, keep its associations in Technical Analysis and use the outcome goal for the remaining focus.
+
+- A directional recommendation requires a matching formal same-club Pattern finding and two independent comparisons that agree on direction. When no stable Phase 3A baseline exists, Phase 3B can use same-club shots that met the corresponding outcome for that pattern. Conclusions are confined to the observed peer range.
+- Consistency language requires a relevant official Consistency finding and repeated evidence for the selected outcome. If a Pattern finding also applies, a combined recommendation requires additional variation within the affected pattern group itself in both the relevant delivery and flight response. A difference between the two groups alone gives no independent evidence for stabilizing.
+- A single supported comparison, or evidence without a defensible formal direction, can appear as provisional monitoring. Missing, negligible, or unresolved evidence retains only the existing outcome goal and a comparable next-session measurement objective.
+
+The default Player View shows recommendations, a measured reason and a next-session objective. The expanded Technical Analysis contains the underlying evidence, Primary status, competing factors, uncertainty, geometry and comparison coverage. Both views use the same decision and preserve the wording and order of the Phase 3A outcomes.
 
 Use the Phase 3A club and baseline or the shots meeting the same shape goal. For repeatability, compare the two corroborated routes and the angular channels that met the existing Phase 3A separation rule. Either route can serve as the reference. Distinct affected shots and distinct reference shots are required for repeated support. A stable baseline field passes its existing Phase 2 benchmark on the baseline alone, with complete coverage for primary controls. A control value may differ from its selected peer and still fall within the stable session range. This range does not extend beyond observed values. Textual precision supplies a half-last-digit interval for qualifying departures and checking overlap among reported Face Angle, Club Path and Face-to-Path measurements. That interval models display rounding only. It does not estimate instrument accuracy or change the official result.
 
@@ -40,7 +58,7 @@ These starting values describe maximum absolute affected-versus-reference differ
 | Club Path | ±0.75° | Check repeatability of horizontal delivery within the same intended shot. |
 | Impact Offset and Impact Height | ±2 mm per axis | Validate both coordinates independently, including equal-radius pairs. |
 
-Characterize monitor repeatability, rounding, cross-channel dependence, and response sensitivity before activating any window. Test club class, speed range, and intended shot as separate strata. The baseline envelope is marginal per field and cannot exclude unmeasured conditions such as wind or lie. Real-session validation is pending. Evidence of a compatible relationship does not establish a swing cause.
+Characterize monitor repeatability, rounding, cross-channel dependence, and response sensitivity before activating any window. Test club class, speed range, and intended shot as separate strata. The baseline envelope is marginal per field and cannot exclude unmeasured conditions such as wind or lie. Club and player-level coaching bands are not experimentally validated impact-size cutoffs. They can conservatively withhold real effects that are smaller than the band. Real-session validation is pending. Evidence of a compatible relationship does not establish a swing cause.
 
 ## Corrected synthetic scenarios
 
@@ -48,11 +66,11 @@ The fixture code is in [phase3b-evidence.mjs](../scripts/fixtures/phase3b-eviden
 
 | Case | Fixture construction | Expected Phase 3B result |
 | --- | --- | --- |
-| E1 | Driver at 108 mph. Near-centered comparison shots carry 248–252 yd at about 160 mph ball speed. Shots 9 and 10 contact 20 and 18 mm toward the toe at the same 4 mm height. They carry 217 and 223 yd at 147 and 149 mph ball speed. A synthetic 305 mm bulge and a compensating delivered face-center rotation hold local Face Angle at +0.2°. | Centeredness of Contact for Carry, with two independent comparisons. |
-| E2 | E1 with Club Speed also dropping to 102.5 and 103.5 mph on the two affected shots. | Not Determined. Contact and Club Speed both have supported associations. |
-| E3 | A 7 Iron at 80 mph. Baseline Attack Angle −3.4°, VSP 60°, radius 39.5 in, Club Path +0.1°. Affected shots are 61 and 57 ft high with Attack Angle −6.2° and −7.0° and lower loft. Swing Direction and Low Point come from the same inclined-arc model. | Not Determined for Height and Carry. Attack Angle and Dynamic Loft are both plausible. Low Point Distance has Level A evidence. |
-| E4 | One 53 ft, 133 yd flight with Attack Angle −7.4°, lower loft, and the linked Low Point from the model. | Not Determined for Height and Carry. Low Point Distance has Level B evidence. |
-| E5 | E4 with the affected Swing Radius reading replaced by a 4 in value declared to be a misread. | Swing Radius is withheld. The independently corroborated Low Point Distance clue still has Level B evidence. |
+| E1 | Driver at 108 mph. Near-centered comparison shots carry 248–252 yd at about 160 mph ball speed. Shots 9 and 10 contact 20 and 18 mm toward the toe at the same 4 mm height. They carry 217 and 223 yd at 147 and 149 mph ball speed. A synthetic 305 mm bulge and a compensating delivered face-center rotation hold local Face Angle at +0.2°. | Centeredness of Contact for Carry, with two independent comparisons. Recommend improving strike location consistency. |
+| E2 | E1 with Club Speed also dropping to 102.5 and 103.5 mph on the two affected shots. | Not Determined. Contact and Club Speed both support consistency recommendations. |
+| E3 | A 7 Iron at 80 mph. Baseline Attack Angle −3.4°, VSP 60°, radius 39.5 in, Club Path +0.1°. Affected shots are 61 and 57 ft high with Attack Angle −6.2° and −7.0° and lower loft. Swing Direction and Low Point come from the same inclined-arc model. | Not Determined for Height and Carry. Recommend Attack Angle and Dynamic Loft consistency. Low Point Distance has Level A evidence. |
+| E4 | One 53 ft, 133 yd flight with Attack Angle −7.4°, lower loft, and the linked Low Point from the model. | Not Determined for Height and Carry. Provisional monitoring of Attack Angle and Dynamic Loft. Low Point Distance has Level B evidence. |
+| E5 | E4 with the affected Swing Radius reading replaced by a 4 in value declared to be a misread. | Swing Radius is withheld. Provisional monitoring remains available. The independently corroborated Low Point Distance clue stays Level B. |
 
 The Driver bulge assumes a cylindrical profile. Center face orientation equals local angle minus the model bulge angle `asin(horizontal offset / radius)`. It is fixture provenance only and is not used by the production analyzer. The inclined circular arc solves for the direction of the horizontal plane trace from the given Club Path, Attack Angle and VSP, then projects the lowest point relative to impact onto the target axis. This preserves the model's sign and position relationships without imposing an ideal arc on actual TrackMan readings.
 
@@ -73,3 +91,8 @@ E2 previously grouped Contact and Club Speed as unverified potential factors. Th
 | Measured differences | Horizontal strike spot 0 mm → 18 mm, Club speed 108 mph → 103.5 mph, Ball speed 159.8 mph → 149 mph, Carry distance 249 yd → 223 yd. | 水平擊球點 0 毫米 → 18 毫米、桿頭速度 108 英里／小時 → 103.5 英里／小時、球速 159.8 英里／小時 → 149 英里／小時、飛行距離 249 碼 → 223 碼。 |
 | Supported associations | Centeredness of contact and Club speed (Ball speed, Carry distance). | 擊球點接近桿面中心的程度、桿頭速度（球速、飛行距離）。 |
 | Attribution and uncertainty | Primary Impact Factor: Not Determined. Several factors changed together. These comparisons cannot isolate their contributions. | 主要影響因素：尚未確定。多項因素同時改變，這些對照無法分辨各自的影響。 |
+
+| Layer | English | Traditional Chinese |
+| --- | --- | --- |
+| E2 Player View | Improve strike location consistency. Improve club speed consistency. | 提高擊球位置的一致性。提高桿頭速度的一致性。 |
+| E2 Technical Analysis | Primary Impact Factor: Not Determined. Several factors changed together. These comparisons cannot isolate their contributions. | 主要影響因素：尚未確定。多項因素同時改變，這些對照無法分辨各自的影響。 |

@@ -2077,11 +2077,18 @@ function drawPhase3A(decision,duplicates=0){
     ...(group.landingPassed?[group.landing]:[]),
   ...group.metGoals,
  ])).join('')||paired({en:'See the independent assessments below.',zh:'請參閱下方各項評估。'});
+ const playerFocus=card=>card.player.recommendations.length
+  ?'<h4>'+paired({en:'Recommended impact factors',zh:'建議改善的擊球因素'})+'</h4>'
+   +card.player.recommendations.map(item=>'<div class="player-focus"><b>'+paired(item.direction)
+    +'</b><p>'+paired(item.reason)+'</p><p class="mut">'+paired(item.objective)+'</p></div>').join('')
+   +(card.player.caveat?'<p class="mut">'+paired(card.player.caveat)+'</p>':'')
+  :'<p class="mut">'+paired(card.player.fallback)+'</p>';
  $('weak').innerHTML=model.cards.length?model.cards.map(card=>
   '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
   +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
+  +playerFocus(card)+'<details class="more-impact"><summary>'+paired({en:'Technical analysis',zh:'技術分析'})+'</summary>'
   +list(card.supporting)+list(card.impactDetails)+'<p class="notable-note">'+paired(card.impact)+'</p>'
-  +list(card.impactNotes)+'</div>').join('')
+  +list(card.impactNotes)+'</details></div>').join('')
   :'<div class="card summary-card"><h3>'+paired({en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
  const unusual=model.clubs.flatMap(group=>group.isolated);
  $('notable-section').classList.toggle('hide',!unusual.length);

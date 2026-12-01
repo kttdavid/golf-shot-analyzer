@@ -130,7 +130,7 @@ assert.match(html, /id="notable-section"/);
 assert.match(styles, /#notable-section>h2\{font-size:20px\}/);
 assert.match(html, /<h2>Shots summary<\/h2>/);
 assert.match(html, /<h2>What you do well<\/h2>[\s\S]*id="strong"/);
-assert.match(html, /<h2>What to work on<\/h2>[\s\S]*id="weak"/);
+assert.match(html, /<h2>What should I improve\?<\/h2>[\s\S]*id="weak"/);
 assert.match(app, /class="card summary-card outcome-priority"/);
 assert.match(app, /class="strength-list"/);
 assert.doesNotMatch(app, /<h3>✅ What you do well<\/h3>/);

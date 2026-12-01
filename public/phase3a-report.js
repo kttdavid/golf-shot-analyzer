@@ -208,15 +208,72 @@
     return interpretation ? join([comparison, interpretation]) : comparison;
   }
 
+  const practiceOutcomes = {
+    carry: pair('carry distance', '飛行距離'), height: pair('apex height', '彈道最高點'),
+    landing: pair('landing position', '落點'), start: pair('start direction', '起飛方向'),
+    curve: pair('curvature', '彎曲程度'), shape: pair('shot shape', '球形'),
+    repeatability: pair('ball-flight repeatability', '球路重現性'),
+  };
+
+  function playerFocus(result, item, hand) {
+    const outcome = practiceOutcomes[item.dimension];
+    const outcomeField = { carry: 'carry', height: 'apex', landing: 'offline', start: 'launch_dir', curve: 'spin_axis' }[item.dimension];
+    const fallback = pair('Next session, use the same club and target to compare ' + outcome.en + ' with this session.',
+      '下次練習用同一支球桿和目標，比較' + outcome.zh + '是否改善。');
+    const recommendations = (result?.recommendations ?? []).map(idea => {
+      const factor = idea.factor === 'contact' ? pair('strike location', '擊球位置') : impactLabels[idea.factor];
+      const name = pair(factor.en.toLowerCase(), factor.zh);
+      const direction = {
+        INCREASE: pair('Increase ' + name.en, '提高' + name.zh),
+        DECREASE: pair('Decrease ' + name.en, '降低' + name.zh),
+        TOWARD_REFERENCE: pair('Move ' + name.en + ' toward the on-goal reference', '讓' + name.zh + '接近達標球的參考值'),
+        STABILIZE: pair('Improve ' + name.en + ' consistency', '提高' + name.zh + '的一致性'),
+        MONITOR: pair('Track ' + name.en + ' on the next comparable shots', '接下來記錄可比較球次的' + name.zh),
+      }[idea.direction];
+      if (idea.consistency && idea.direction !== 'STABILIZE') {
+        direction.en += ' and improve its consistency';
+        direction.zh += '，並提高一致性';
+      }
+      const reference = join(idea.references.map(({ field, min, max }) => {
+        const [a, b] = mirroredImpact.has(field) && hand === 'left' ? [max, min] : [min, max];
+        const low = evidenceReading(a, field, hand), high = evidenceReading(b, field, hand);
+        const label = impactLabels[field];
+        return pair(label.en + ' ' + low.en + (a === b ? '' : ' to ' + high.en),
+          label.zh + ' ' + low.zh + (a === b ? '' : ' 至 ' + high.zh));
+      }), ', ', '、');
+      const response = idea.example.readings.find(reading => reading.field === outcomeField)
+        ?? idea.example.readings.find(reading => idea.responsiveFields.includes(reading.field));
+      const changed = new Set(idea.references.map(item => item.field));
+      const example = linkedReadings(idea.example, hand, reading => changed.has(reading.field) || reading === response);
+      const reason = idea.provisional
+        ? join([pair('Provisional focus for comparison.', '暫定觀察重點，待下次對照。'), example])
+        : example;
+      const objective = idea.provisional
+        ? pair('Next session, check whether the same relationship repeats for ' + outcome.en + '.',
+          '下次練習再確認' + outcome.zh + '是否重現相同的量測關聯。')
+        : pair('Next session, compare ' + outcome.en + ' alongside this observed reference (' + reference.en + ').',
+          '下次練習對照' + outcome.zh + '及本次實測參考（' + reference.zh + '）。');
+      return { direction, reason, objective };
+    });
+    const caveat = recommendations.length && result?.uncertainty === 'COMPETING_FACTORS'
+      ? pair('Several factors moved together. Use these comparisons to narrow the focus next session.',
+        '多項因素同時變動，下次練習可用這些對照縮小改善範圍。') : null;
+    return { recommendations, fallback, caveat };
+  }
+
   const uncertaintyCopy = {
     NO_BASELINE: pair('A comparable affected-versus-baseline group was unavailable.', '缺少可比較的受影響球與基準球組。'),
     COMPETING_FACTORS: pair('Several factors changed together. These comparisons cannot isolate their contributions.',
       '多項因素同時改變，這些對照無法分辨各自的影響。'),
     CONFLICTING_EVIDENCE: pair('Some comparable shots showed a conflicting response.', '部分可比較的球出現相互矛盾的反應。'),
+    UNEXPLAINED_SPEED_RESPONSE: pair('The club-speed change explains part of the ball-speed change under the comparison transfer ratio. The remaining change could not be isolated.',
+      '以對照球的球速轉換比例估算，桿頭速度變化只能解釋部分球速差異。其餘差異的因素仍無法分辨。'),
     UNMATCHED_CONTROLS: pair('The other delivery readings lacked sufficient coverage or fell outside the stable baseline.',
       '其他擊球量測資料覆蓋不足，或偏離穩定基準組的範圍。'),
     INSUFFICIENT_REPETITION: pair('The association needs a second independent comparison to establish a primary factor.',
       '目前的關聯還需要另一組獨立對照，才能確定主要影響因素。'),
+    EFFECT_NOT_ESTABLISHED: pair('The recorded change could not be established as large enough to explain this flight response.',
+      '目前無法確認記錄到的變化幅度足以解釋這次球路反應。'),
     NO_SUPPORTED_LINK: pair('The measured changes did not establish a compatible ball-flight response.',
       '目前的量測差異不足以支持與球路反應的關聯。'),
     INSUFFICIENT_DELIVERY: pair('There were too few paired club-delivery readings to evaluate a factor.',
@@ -278,6 +335,16 @@
     } else if (result) {
       observed.push(pair('No impact association was established.', '目前無法建立擊球因素與球路的關聯。'));
     }
+    const speedPair = result?.factors.find(item => item.factor === 'club_speed')?.comparisons[0];
+    if (speedPair) {
+      const estimate = measurement(speedPair.speedEffect.projected, 'ball_speed');
+      const measured = measurement(speedPair.readings.find(item => item.field === 'ball_speed').affected, 'ball_speed');
+      notes.push(pair('Shot ' + speedPair.affectedShot + ' projects to ' + estimate.en + ' at the comparison transfer ratio. Its measured ball speed was ' + measured.en + '.',
+        '以對照球的球速轉換比例估算，第 ' + speedPair.affectedShot + ' 球的球速為 ' + estimate.zh + '，實測為 ' + measured.zh + '。'));
+    }
+    if (result) notes.push(pair('Comparison groups: ' + result.coverage.affected + ' affected shots and '
+      + result.coverage.baseline + ' baseline shots.',
+    '對照覆蓋範圍：' + result.coverage.affected + ' 球受影響，' + result.coverage.baseline + ' 球作為基準。'));
     if (primary) {
       const n = primary.isolated.length;
       notes.push(pair(n + ' independent comparisons support the primary factor.',
@@ -311,6 +378,7 @@
     const cards = decision.priorities.map(item => ({
       id: item.id, club: item.club, title: title(item, hand), evidence: evidence(item, hand),
       supporting: decision.observations.filter(other => item.supporting.includes(other.id)).map(other => evidence(other, hand)),
+      player: playerFocus(impactEvidence[item.id], item, hand),
       ...impactCopy(impactEvidence[item.id], hand),
     }));
     const clubs = decision.clubs.map(group => {
