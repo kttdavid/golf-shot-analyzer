@@ -35,6 +35,9 @@ context.window.window = context.window;
 vm.createContext(context);
 vm.runInContext(i18n, context);
 vm.runInContext(shotModel, context);
+for (const filename of ["phase3a.js", "phase3a-report.js"]) {
+  vm.runInContext(await readFile(new URL("../public/" + filename, import.meta.url), "utf8"), context);
+}
 vm.runInContext(`${app}
 mode='specific';traj='mid';shape=null;level='mid';hand='right';
 const testRows=parseCsv(TEST_CSV);knowledge(testRows);globalThis.RESULT1=deterministicReport();globalThis.RESULT2=deterministicReport();globalThis.CALC1=CALC[0];globalThis.HINFO=avgInfo('Horizontal strike spot',CALC[0]);globalThis.VINFO=avgInfo('Vertical strike spot',CALC[0]);
@@ -844,7 +847,22 @@ const analyzeGeneratedCsv = vm.runInContext(`(csv, settings) => {
     unusual: report.notable.flatMap(event => event.shots),
   };
 }`, context);
-testGeneratedShots((csv, settings) => plain(analyzeGeneratedCsv(csv, settings)));
+const generatedPhase3a = vm.runInContext(`(input,settings)=>{
+ level=settings.level;hand=settings.hand;mode='specific';shape=settings.goal;traj=null;club=settings.club;
+ const {shots}=prepareShots(parseCsv(input));
+ knowledge(shots,{outcomesOnly:true});
+ const decision=phase3aDecision();
+ const {goalMatch:g,landingAccuracy:a,consistency:c}=decision.clubs[0].assessments;
+ return JSON.parse(JSON.stringify({verdict:decision.classification,selected:decision.priorities.map(p=>p.id),
+   findings:decision.findings.map(f=>f.type),official:{
+    goal:[g.status,g.matched,g.eligible,g.total],accuracy:[a.verdict,a.onTarget,a.eligible,a.total],
+    carry:c.carry.status,apex:c.apex.status,
+   }}));
+}`,context);
+testGeneratedShots((csv, settings) => plain(analyzeGeneratedCsv(csv, settings)), undefined, generatedPhase3a);
+
+const { testPhase3a } = await import("./test-phase3a.mjs");
+await testPhase3a(vm, context);
 
 const boundedReports = vm.runInContext(`(() => {
  const base = (i, name) => ({
