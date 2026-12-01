@@ -89,7 +89,7 @@ var EX={
 'Direction':'方向','Distance':'距離','Average carry:':'平均飛行距離：','Your ball flight height':'你的彈道高度','usual height for this club':'這支球桿的一般高度',
 'Flight height is just right':'彈道高度剛好','Flight height just right':'彈道高度剛好','Your ball flight is a bit high':'你的球飛得有點高','Your ball flight is a bit low':'你的球飛得有點低','Flies a bit low':'飛得有點低','Flies a bit high':'飛得有點高',
 'Steady height':'高度穩定','Height is not steady':'高度不穩定','Height varies a little':'高度略有變化','Height varies quite a bit':'高度變化較大','Curve changes too much shot to shot':'每球的彎曲方向或幅度差異太大','Start direction is not steady':'起飛方向不穩定','Starts near the target line':'大多在目標線附近起飛','Misses on both sides':'左右兩邊都有失誤','Finish direction is not steady':'落點方向不穩定','Mostly finishes near the target':'大多落在目標附近','Carry distance is not steady':'飛行距離不穩定','Carry distance is steady':'飛行距離穩定',
-'Stabilize your curve':'讓球路弧度更穩定','Limit your curve':'減少球路的彎曲幅度','Stabilize your start line':'穩定起飛線','Bring your start line back to target':'把起飛線帶回目標','Make your carry more repeatable':'讓飛行距離更穩定','Tighten your landing pattern':'縮小落點範圍','Reduce your left misses':'減少左側失誤','Reduce your right misses':'減少右側失誤','Stabilize your flight height':'讓彈道高度更穩定','Improve strike quality':'改善擊球品質','Raise your flight':'提高彈道','Lower your flight':'降低彈道','Raise and stabilize your flight':'提高並穩定彈道','Lower and stabilize your flight':'降低並穩定彈道','Improve this result':'改善這項結果',
+'Start closer to the target line':'讓球更接近目標線起飛','Stabilize your curve':'讓球路弧度更穩定','Limit your curve':'減少球路的彎曲幅度','Stabilize your start line':'穩定起飛線','Bring your start line back to target':'把起飛線帶回目標','Make your carry more repeatable':'讓飛行距離更穩定','Tighten your landing pattern':'縮小落點範圍','Reduce your left misses':'減少左側失誤','Reduce your right misses':'減少右側失誤','Stabilize your flight height':'讓彈道高度更穩定','Improve strike quality':'改善擊球品質','Raise your flight':'提高彈道','Lower your flight':'降低彈道','Raise and stabilize your flight':'提高並穩定彈道','Lower and stabilize your flight':'降低並穩定彈道','Improve this result':'改善這項結果',
 'Impact factors consistency':'擊球因素的穩定度','Impact factors: average and consistency':'擊球因素：平均位置與穩定度','From result to cause':'從結果找原因',
 'The numbers that went over their limit are marked below.':'超出上限的數字會標在下方。',
 'Average:':'平均：','Consistency:':'穩定度：','Excellent':'優秀','Good':'良好','Fair':'尚可','Needs work':'待加強','Not shown':'未顯示','Excellent ':'優秀',
@@ -336,7 +336,7 @@ var RULES=[
 [/^Compared with your usual shots, this one had (.*)\.$/,function(m){return '跟你平常的球相比，這一球的'+flightResultsZ(m[1])+'。'}],
 [/^(.+\.) (One .+ also stood out\.)$/,function(m){return tz(m[1])+' '+tz(m[2])}],
 [/^(.*) · (\d+) shots · (.*)$/,function(m){var z=m[3];if(EX[z])z=EX[z];else{var q=z.match(/^Goal: (.*)$/);if(q)z='目標：'+q[1].replace(' + ','＋').replace(/Low flight/g,'低彈道').replace(/Mid flight/g,'中等彈道').replace(/High flight/g,'高彈道')}return club(m[1])+' · '+m[2]+' 球 · '+z}],
-[/^Turn your (fade|draw|slice|hook) into a (fade|draw)$/i,function(m){return '把 '+SH(m[1].replace(/^./,function(c){return c.toUpperCase()}))+' 調整成 '+SH(m[2].replace(/^./,function(c){return c.toUpperCase()}))}],
+[/^Turn your (straight|fade|draw|slice|hook|push|pull) into a (fade|draw)$/i,function(m){return '把 '+SH(m[1].replace(/^./,function(c){return c.toUpperCase()}))+' 調整成 '+SH(m[2].replace(/^./,function(c){return c.toUpperCase()}))}],
 [/^Reduce your (fade|draw|slice|hook)$/i,function(m){return '減少 '+SH(m[1].replace(/^./,function(c){return c.toUpperCase()}))+' 的彎曲幅度'}],
 [/^Reduce your (left|right) misses$/i,function(m){return '減少'+side(m[1])+'側失誤'}],
 [/^Stabilize your (fade|draw)$/i,function(m){return '穩定你的 '+SH(m[1].replace(/^./,function(c){return c.toUpperCase()}))}],
@@ -574,11 +574,13 @@ const reportCopy = Object.freeze({
   ?'球大多飛得比你想要的'+GZ(target)+(direction==='low'?'低':'高')+(unstable?'，高度也不太穩':'')+'。'
   :'這組球還不能穩定打出你想要的'+GZ(target)+'。',
  'summary.heightMatched':({target})=> '整體符合'+GZ(target)+'目標，但每球的高度還不太穩。',
- 'summary.contact':()=> '有一球沒打紮實，飛行距離也明顯偏短。',
- 'summary.matched':()=> '這組球符合你設定的目標，暫時沒有明顯需要改善的地方。',
- 'summary.clear':()=> '這組球暫時沒有明顯需要改善的地方。',
- 'summary.isolated':()=> '這組球沒有反覆出現的明顯問題。',
- 'summary.consistencyOnly':()=> '這組球暫時沒有需要優先練習的項目。穩定度結果見下方。',
+ 'summary.contact':()=> '偏離中心的擊球點值得留意，有助於找出怎樣讓飛行距離更穩定。',
+ 'summary.clear':()=> '這組球暫時沒有明顯的表現問題。',
+ 'summary.consistencyOnly':()=> '這組球暫時沒有需要優先練習的項目。',
+ 'summary.consistencyMetrics':({metrics})=>{
+  const labels={carry:'飛行距離',apex:'彈道高度',offline:'落點偏離',launch_dir:'起飛方向',ball_speed:'球速'};
+  return '超出穩定度標準的項目：'+metrics.map(key=>labels[key]).join('、')+'。';
+ },
  'summary.limited':()=> '目前的讀數能說明部分表現，有些項目還需要更多量測。',
  'summary.event':({type,count})=>{
   const descriptions={low_flight:'飛得特別低',high_flight:'飛得特別高',short_carry:'明顯打短',

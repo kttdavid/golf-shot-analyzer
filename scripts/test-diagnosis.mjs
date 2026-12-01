@@ -214,31 +214,31 @@ assert.ok(context.GOAL_HEIGHT_CANDIDATES.some(x => x.key === "dyn_loft" && x.goa
 assert.equal(context.GOAL_REPORT.priorities[0].focus.metric, "Dynamic loft", "height priority names the most relevant measured factor");
 assert.equal(context.GOAL_REPORT.priorities[0].focus.direction, "Raise it.", "a stable dynamic-loft reading changes direction without a false consistency warning");
 assert.equal(context.GOAL_REPORT.priorities[0].focus.key, "dyn_loft", "priority focus keeps a machine-readable link to its factor");
-assert.match(context.GOAL_ACTION_TITLE, /Raise and stabilize your flight <span>with higher, more consistent<\/span> <span>dynamic loft<\/span>/, "height card combines the outcome and measured action in one direct title");
-assert.match(context.CURVE_ACTION_TITLE, /Stabilize your curve <span>by stabilizing<\/span> <span>face to path<\/span>/, "curve card names face to path in the coaching action");
-assert.match(context.GOAL_RECAP_ITEM, /Raise and stabilize your flight.*with higher, more consistent.*dynamic loft/, "next-session recap reuses the same specific coaching action");
-assert.match(context.HEIGHT_ACTIONS.matchedUnstable, /Stabilize your flight height <span>with more consistent<\/span> <span>dynamic loft<\/span>/, "a matched height goal never asks for higher or lower dynamic loft");
-assert.match(context.HEIGHT_ACTIONS.lowStable, /Raise your flight <span>with higher<\/span> <span>dynamic loft<\/span>/, "a steady low flight asks only for higher dynamic loft");
-assert.match(context.HEIGHT_ACTIONS.lowUnstable, /Raise and stabilize your flight <span>with higher, more consistent<\/span> <span>dynamic loft<\/span>/, "a low unstable flight asks for higher and more consistent dynamic loft");
-assert.match(context.HEIGHT_ACTIONS.highStable, /Lower your flight <span>with lower<\/span> <span>dynamic loft<\/span>/, "a steady high flight asks only for lower dynamic loft");
-assert.match(context.HEIGHT_ACTIONS.highUnstable, /Lower and stabilize your flight <span>with lower, more consistent<\/span> <span>dynamic loft<\/span>/, "a high unstable flight asks for lower and more consistent dynamic loft");
+assert.match(context.GOAL_ACTION_TITLE, />Raise and stabilize your flight<\/span>/);
+assert.match(context.CURVE_ACTION_TITLE, />Stabilize your curve<\/span>/);
+assert.match(context.GOAL_RECAP_ITEM, />Raise and stabilize your flight<\/span>/);
+assert.match(context.HEIGHT_ACTIONS.matchedUnstable, />Stabilize your flight height<\/span>/);
+assert.match(context.HEIGHT_ACTIONS.lowStable, />Raise your flight<\/span>/);
+assert.match(context.HEIGHT_ACTIONS.lowUnstable, />Raise and stabilize your flight<\/span>/);
+assert.match(context.HEIGHT_ACTIONS.highStable, />Lower your flight<\/span>/);
+assert.match(context.HEIGHT_ACTIONS.highUnstable, />Lower and stabilize your flight<\/span>/);
 assert.match(context.DRAW_REPORT.priorities[0].title, /Turn your (?:fade|slice) into a draw/i, "a draw goal becomes an actionable shape focus");
 assert.doesNotMatch(JSON.stringify(context.DRAW_REPORT.priorities), /pattern problem|consistency problem/i, "internal verdict names never reach player priority cards");
 assert.ok(context.DRAW_REPORT.factors.some(x => x.key === "face_to_path"), "face to path explains a measured curve that does not match the draw goal");
 assert.equal(context.SLICE_DRAW_REPORT.priorities.filter(x=>x.key==="Direction").length, 0, "a draw-shape mismatch absorbs the linked start-line issue instead of creating a conflicting second card");
-assert.match(context.SLICE_DRAW_ACTION, /Turn your fade into a draw <span>with an in-to-out path and<\/span> <span>a face slightly right of target but closed to the path<\/span>/, "the draw card gives the coordinated D-plane change instead of stabilizing the fade pattern");
+assert.match(context.SLICE_DRAW_ACTION, />Turn your fade into a draw<\/span>/);
 assert.match(context.SLICE_DRAW_REPORT.priorities[0].detail, /9 of 9 shots had fade spin.*club path -6\.1°.*face to path \+5\.4°.*start direction -2\.5°/i, "the draw card keeps the measured D-plane pattern in its supporting description");
-assert.match(context.SHAPE_ACTIONS.fade, /with an out-to-in path and.*a face slightly left of target but open to the path/, "a fade goal mirrors the draw delivery relationship");
-assert.match(context.SHAPE_ACTIONS.straight, /by aligning.*face and path near the target line/, "a straight goal asks for aligned face and path near target");
-assert.match(context.LEFT_HAND_SHAPE_ACTIONS.draw, /face slightly left of target but closed to the path/, "a left-handed draw mirrors the intended start side");
-assert.match(context.LEFT_HAND_SHAPE_ACTIONS.fade, /face slightly right of target but open to the path/, "a left-handed fade mirrors the intended start side");
-assert.match(context.POSITION_ACTIONS.curvePattern, /stabilizing.*face to path/, "a curve pattern preserves the player’s functional shot shape");
-assert.match(context.POSITION_ACTIONS.curveBoth, /stabilizing.*face to path/, "a curve pattern gives no universal neutral value");
-assert.match(context.POSITION_ACTIONS.curveConsistency, /by stabilizing.*face to path/, "a pure curve-consistency issue still asks for stability");
-assert.match(context.POSITION_ACTIONS.directionPattern, /by moving face angle toward.*the intended start line/, "a start-line pattern moves the average face angle");
-assert.match(context.POSITION_ACTIONS.directionBoth, /by moving and stabilizing face angle around.*the intended start line/, "a start-line pattern plus inconsistency changes average and stability");
-assert.match(context.POSITION_ACTIONS.directionConsistency, /by stabilizing.*face angle/, "a pure start-line consistency issue still asks for stability");
-assert.match(context.POSITION_ACTIONS.speedConsistency, /with more consistent.*club speed/, "consistency-only factors do not use the vague phrase improve");
+assert.match(context.SHAPE_ACTIONS.fade, />Turn your draw into a fade<\/span>/);
+assert.match(context.SHAPE_ACTIONS.straight, />Turn your fade into a straight shot<\/span>/);
+assert.match(context.LEFT_HAND_SHAPE_ACTIONS.draw, />Turn your fade into a draw<\/span>/);
+assert.match(context.LEFT_HAND_SHAPE_ACTIONS.fade, />Turn your draw into a fade<\/span>/);
+assert.match(context.POSITION_ACTIONS.curvePattern, />Reduce your slice<\/span>/);
+assert.match(context.POSITION_ACTIONS.curveBoth, />Reduce your slice<\/span>/);
+assert.match(context.POSITION_ACTIONS.curveConsistency, />Stabilize your curve<\/span>/);
+assert.match(context.POSITION_ACTIONS.directionPattern, />Move your start line<\/span>/);
+assert.match(context.POSITION_ACTIONS.directionBoth, />Move and stabilize your start line<\/span>/);
+assert.match(context.POSITION_ACTIONS.directionConsistency, />Stabilize your start line<\/span>/);
+assert.match(context.POSITION_ACTIONS.speedConsistency, />Make your carry more repeatable<\/span>/);
 assert.equal(context.COACH_REPORT.priorities[0].title, "Reduce your right misses", "coach assessment turns a one-sided miss into a plain-language coaching focus");
 assert.equal(context.COACH_LANDING_ROW.twoSided, false, "the sample is described as a predictable one-sided miss rather than a two-sided miss");
 assert.equal(context.DRIVER_OUTCOMES.smash_factor.status, "WITHIN_TYPICAL");
@@ -470,8 +470,8 @@ for (const [name, item] of Object.entries(acceptance).flatMap(([key, value]) =>
 }
 assert.deepEqual(plain(originals.seven.focus), ["face_to_path"]);
 assert.deepEqual(plain(originals.seven.evidenceShots), [4,5]);
-assert.match(originals.seven.work,/right misses.*face to path/);
-assert.match(mirrored.seven.work,/left misses.*face to path/);
+assert.match(originals.seven.work,/>Reduce your right misses<\/span>/);
+assert.match(mirrored.seven.work,/>Reduce your left misses<\/span>/);
 assert.deepEqual(plain(acceptance.edge.focus), ["face_to_path"], "a 0.2 yd boundary move leaves the repeated curve evidence intact");
 assert.equal(acceptance.edge.landing, 9);
 assert.ok(acceptance.loneMiss.keys.every(key=>!directionKeys.includes(key)), "one direction miss cannot set a practice priority");
@@ -776,9 +776,9 @@ const mixedDriver = vm.runInContext(`(() => {
 assert.deepEqual(plain(mixedDriver.report.priorities.map(priority=>priority.key)),["LandingDirection","Distance"]);
 assert.equal(mixedDriver.report.practicePlan[0].factors[0].key,"face_to_path");
 assert.equal(mixedDriver.report.practicePlan[0].factors[0].confidence,"low");
-assert.match(mixedDriver.work,/Reduce your right misses.*face to path/);
+assert.match(mixedDriver.work,/>Reduce your right misses<\/span>/);
 assert.match(mixedDriver.work,/face spray.*start window/);
-assert.match(mixedDriver.work,/Check contact and launch on the shorter shots/);
+assert.match(mixedDriver.work,/>Make your carry more repeatable<\/span>/);
 assert.match(mixedDriver.work,/Log ball speed, launch and carry/);
 assert.match(mixedDriver.causes,/6 of 6 clear right misses.*curved farther off line/);
 assert.match(mixedDriver.causes,/3 of 7 shots with both readings.*Recheck strike location/);
@@ -845,3 +845,118 @@ const analyzeGeneratedCsv = vm.runInContext(`(csv, settings) => {
   };
 }`, context);
 testGeneratedShots((csv, settings) => plain(analyzeGeneratedCsv(csv, settings)));
+
+const boundedReports = vm.runInContext(`(() => {
+ const base = (i, name) => ({
+  shot_no:i+1,club:name,carry:250+i/10,ball_speed:150+i/10,club_speed:104,
+  apex:80,launch_dir:0,spin_axis:0,offline:0,
+ });
+ const run = (name, goal, shots) => {
+  club=name; level='low'; hand='right'; mode='specific'; shape=goal; traj=null;
+  knowledge(prepareShots(shots).shots);
+  const report=deterministicReport();
+  draw(report);
+  return {
+   keys:report.priorities.map(p=>p.key), factors:report.factors.map(f=>f.key),
+   offline:report.consistency[0].metrics.offline.status,
+   unusual:report.notable.map(event=>event.shots),
+   en:report.summary,zh:report.summaryZh,summary:$('sum').innerHTML,
+   work:$('weak').innerHTML,recap:$('recap').innerHTML,causes:$('bridge').innerHTML,
+  };
+ };
+ const cases=[];
+ for(const [name,goal] of [['Driver','Straight'],['7 Iron','Draw'],['9 Iron','Fade']]){
+  const axis=goal==='Draw'?5:-5;
+  for(const evidence of ['missing','partial','conflicting','supported']){
+   const shots=Array.from({length:10},(_,i)=>({
+    ...base(i,name),spin_axis:axis,
+    ...(evidence==='missing'?{}:evidence==='partial'?{face_angle:0}:
+      {face_angle:0,path:evidence==='supported'?-axis:axis}),
+   }));
+   cases.push({goal,evidence,...run(name,goal,shots)});
+  }
+ }
+ const offlineMiss = showEvent => run('Driver','Straight',Array.from({length:10},(_,i)=>({
+  ...base(i,'Driver'),offline:i===9?(showEvent?-48:12.4):0,
+  launch_dir:i===9&&showEvent?-3:0,spin_axis:i===9&&showEvent?-15:0,
+ })));
+ return {cases,isolated:offlineMiss(true),noCard:offlineMiss(false)};
+})()`,context);
+
+for(const {goal,evidence,keys,factors,work,recap,causes} of boundedReports.cases){
+ const label=goal+'/'+evidence;
+ assert.deepEqual(plain(keys),["Curve"],label);
+ assert.equal(factors.includes("face_to_path"),evidence==="supported",label);
+ const [title]=work.match(/<span data-report-en="[^"]+" data-report-zh="[^"]+">[^<]+<\/span>/)||[];
+ assert.ok(title,label);
+ assert.match(title,/data-report-zh="[^"]*[\u3400-\u9fff]/,label);
+ assert.doesNotMatch(title,/face|path|桿面|路徑/i,label);
+ assert.ok(recap.includes(title)&&causes.includes(title),label+" same bilingual title across report sections");
+ if(evidence==="supported")assert.match(causes,/Face to path agreed with the measured curve/,label);
+}
+for(const [name,item] of Object.entries({isolated:boundedReports.isolated,noCard:boundedReports.noCard})){
+ assert.deepEqual(plain(item.keys),[],name);
+ assert.equal(item.offline,"FAIL",name);
+ assert.match(item.en,/No practice priority stands out.*Outside the consistency limits: landing offset/);
+ assert.match(item.zh,/沒有需要優先練習的項目.*超出穩定度標準的項目：落點偏離/);
+ assert.ok(item.summary.includes(item.en)&&item.summary.includes(item.zh),name);
+ assert.doesNotMatch(item.en,/no clear performance problem|repeated|recurring/i);
+}
+assert.deepEqual(plain(boundedReports.isolated.unusual),[[10]]);
+assert.deepEqual(plain(boundedReports.noCard.unusual),[]);
+assert.equal(boundedReports.isolated.en.match(/big left-curve miss/g)?.length,1);
+assert.equal(boundedReports.isolated.zh.match(/一球明顯往左彎/g)?.length,1);
+assert.doesNotMatch(boundedReports.noCard.en,/miss/i);
+assert.doesNotMatch(boundedReports.noCard.zh,/一球/);
+console.log("Bilingual coaching and consistency-summary regressions passed.");
+
+const examinerFollowUp = vm.runInContext(`(() => {
+ const run = (readings, handedness) => {
+  club=readings[0].club;level='low';hand=handedness;mode='specific';shape='Straight';traj=null;
+  knowledge(prepareShots(readings).shots);
+  const report=deterministicReport();
+  draw(report);
+  const titles=practiceActions(report.practicePlan).map(action=>action.title);
+  return {keys:report.priorities.map(priority=>priority.key),titles,
+   carry:report.consistency[0].metrics.carry.status,shapes:CALC[0].pattern.counts,
+   causes:$('bridge').innerHTML,recap:$('recap').innerHTML,work:$('weak').innerHTML};
+ };
+ const base = i => ({shot_no:i+1,club:'7 Iron',carry:155+i/10,ball_speed:110+i/10,
+  club_speed:85,apex:81,launch_dir:0,spin_axis:0,offline:0});
+ const strike = (varying, name='7 Iron') => run(Array.from({length:10},(_,i)=>({
+  ...base(i),club:name,impact_offset:i<6&&i%2?20:0,impact_height:0,ball_speed:i<6&&i%2?101+i/10:110+i/10,
+  carry:varying?(i%2?170:135)+i/10:155+i/10,
+ })),'right');
+ const starts=[];
+ for(const hand of ['right','left'])for(const type of ['Push','Pull']){
+  const side=(hand==='left'?-1:1)*(type==='Push'?1:-1);
+  starts.push({hand,type,...run(Array.from({length:10},(_,i)=>({
+   ...base(i),launch_dir:side*3,offline:side*9,spin_axis:0,
+  })),hand)});
+ }
+ return {stable:strike(false),variable:strike(true),driver:strike(false,'Driver'),starts};
+})()`,context);
+const ironTitle = /data-report-en="Make contact closer to the centre" data-report-zh="把擊球點移近桿面中心"/;
+const driverTitle = /data-report-en="Move toward the driver strike zone" data-report-zh="把擊球點移近一號木目標區"/;
+assert.equal(examinerFollowUp.stable.carry,"PASS");
+assert.deepEqual(plain(examinerFollowUp.stable.keys),["StrikeQuality"]);
+assert.match(examinerFollowUp.stable.titles[0],ironTitle);
+assert.equal(examinerFollowUp.variable.carry,"FAIL");
+assert.deepEqual(plain(examinerFollowUp.variable.keys),["Distance","StrikeQuality"]);
+assert.match(examinerFollowUp.variable.titles[0],/data-report-en="Make your carry more repeatable"/);
+assert.match(examinerFollowUp.variable.titles[1],ironTitle);
+assert.equal(examinerFollowUp.driver.carry,"PASS");
+assert.deepEqual(plain(examinerFollowUp.driver.keys),["StrikeQuality"]);
+assert.match(examinerFollowUp.driver.titles[0],driverTitle);
+for(const sample of [examinerFollowUp.driver,examinerFollowUp.stable,examinerFollowUp.variable,...examinerFollowUp.starts]){
+ for(const title of sample.titles){
+  assert.ok([sample.work,sample.causes,sample.recap].every(html=>html.includes(title)));
+ }
+}
+for(const {hand,type,keys,shapes,titles} of examinerFollowUp.starts){
+ const label=hand+" "+type;
+ assert.deepEqual(plain(shapes),{[type]:10},label);
+ assert.deepEqual(plain(keys),["Curve"],label);
+ assert.match(titles[0],/data-report-en="Start closer to the target line" data-report-zh="讓球更接近目標線起飛"/,label);
+}
+console.log("Examiner follow-up regressions passed for strike efficiency and mirrored Push/Pull.");
