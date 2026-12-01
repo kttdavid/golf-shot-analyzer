@@ -168,7 +168,7 @@
   function angularReading(row, metric, boundary, corroborate) {
     if (!trusted(row, metric)) return null;
     const value = row[metric], side = SIDE(value), excess = Math.abs(value) - boundary;
-    return { valid: true, value, side, excess, edge: boundary,
+    return { valid: true, value, side, excess, edge: boundary, acceptable: Math.abs(value) <= boundary,
       band: !corroborate || corroborate(row) ? grade(Math.abs(value), boundary, angularBands(metric === 'launch_dir' ? 'start' : 'curve')) : null };
   }
   function heightReading(row, target, reference, materialCarry) {
@@ -349,7 +349,8 @@
       const startReader = row => angularReading(row, 'launch_dir', config.startBoundary);
       const start = diagnostic(rows, 'launch_dir', startReader, stableFor('launch_dir'), minimum);
       const curveReader = row => angularReading(row, 'spin_axis', config.curveBoundary, shot => directFor(shot, SIDE(shot.spin_axis)));
-      const curve = diagnostic(rows, 'spin_axis', curveReader, entries => entries.every(entry => !entry.band), minimum);
+      // The intended Straight window supplies the diagnostic reference for curve.
+      const curve = diagnostic(rows, 'spin_axis', curveReader, () => true, minimum);
       for (const [dimension, result, reader] of [['start', start, startReader], ['curve', curve, curveReader]]) {
         formalPattern(rows, minimum, rows.map(row => {
           const reading = reader(row);

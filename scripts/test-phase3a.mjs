@@ -66,7 +66,10 @@ export async function testPhase3a(vm, context) {
     assert.equal(result.imported.length, 10, name);
     assert.equal(result.decision.priorities[0]?.dimension ?? null, key, name);
     assert.equal(result.decision.priorities[0]?.characteristic ?? null, characteristic, name);
-    if (key) assert.equal(observation(result, key).details.baselineIds.length, baseline, name);
+    if (key) {
+      const stableIds = observation(result, key).details.baselineIds.map(id => Number(id.split("|")[0])).sort((a, b) => a - b);
+      assert.deepEqual(stableIds, Array.from({ length: baseline }, (_, i) => i + 1), name + " baseline");
+    }
     assert.deepEqual(snapshot(result), snapshot(run([...rows].reverse())), name + " order");
     const mirrored = rows.map(row => ({ ...row, offline: -row.offline, launch_direction: -row.launch_direction, spin_axis: -row.spin_axis }));
     assert.deepEqual(snapshot(result), snapshot(run(mirrored, { handName: "left" })), name + " mirror");
@@ -127,6 +130,9 @@ export async function testPhase3a(vm, context) {
     const mirrored = rows.map(row => ({ ...row, offline: -row.offline, launch_direction: -row.launch_direction, spin_axis: -row.spin_axis }));
     assert.deepEqual(snapshot(result), snapshot(run(mirrored.reverse(), { shapeName: goal, handName: "left" })), name);
   }
+  const nearlyStraight = all(base(), { launch_direction: [.8, .9, .8, .9, .8, .9, .8, .9, .9, 3.5] });
+  assert.equal(observation(run(nearlyStraight, { shapeName: "Straight" }), "start").characteristic, "BROAD_INCONSISTENCY",
+    "shots outside the intended Straight start window do not establish the in-goal baseline");
   const caseF = run(F, { legacy: true });
   assert.equal(caseF.decision.classification, "NEITHER");
   assert.match(caseF.report.cards[0].evidence.en, /Start-to-landing bend estimates/);
@@ -187,6 +193,8 @@ export async function testPhase3a(vm, context) {
       assert.equal(observation(run(change(data, 10, { [field]: [value] }), settings), dimension)?.band, expected, dimension + " " + value);
     }
   }
+  assert.equal(observation(run(change(edgeBase, 10, { launch_direction: [1.4999999999999998] }),
+    { shapeName: "Straight" }), "start"), undefined, "the next representable decimal below the angular boundary stays below");
   const iron = all(base().map(row => ({ ...row, club: "7 Iron", ball_speed: 111, club_speed: 80 })), {
     carry: [159, 160, 161, 158, 162, 159, 160, 161, 159, 161],
     height_ft: [89, 90, 88, 91, 90, 89, 90, 88, 90, 60],
