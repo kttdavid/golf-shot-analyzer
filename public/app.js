@@ -143,8 +143,7 @@ function reportCopyHtml(english, chinese){
 }
 function reportModeLabel(){if(mode==='specific'){const goals=[shape,traj?({low:'Low',mid:'Mid',high:'High'}[traj]+' flight'):null].filter(Boolean);return goals.length?'Goal: '+goals.join(' + '):'Specific ball flight'}return'My normal shot'}
 function priorityActionTitleHtml(priority){
- const title=priority.key==='StrikeQuality'?'Get more ball speed at the same club speed':priority.title;
- return reportCopyHtml(title,window.__tz(title));
+ return reportCopyHtml(priority.title,window.__tz(priority.title));
 }
 function practiceActions(plan){
  return plan.map(({id,priority,factors,directionEvidence,related,coaching})=>({

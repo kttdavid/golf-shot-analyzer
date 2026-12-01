@@ -912,7 +912,7 @@ console.log("Bilingual coaching and consistency-summary regressions passed.");
 
 const examinerFollowUp = vm.runInContext(`(() => {
  const run = (readings, handedness) => {
-  club='7 Iron';level='low';hand=handedness;mode='specific';shape='Straight';traj=null;
+  club=readings[0].club;level='low';hand=handedness;mode='specific';shape='Straight';traj=null;
   knowledge(prepareShots(readings).shots);
   const report=deterministicReport();
   draw(report);
@@ -923,8 +923,8 @@ const examinerFollowUp = vm.runInContext(`(() => {
  };
  const base = i => ({shot_no:i+1,club:'7 Iron',carry:155+i/10,ball_speed:110+i/10,
   club_speed:85,apex:81,launch_dir:0,spin_axis:0,offline:0});
- const strike = varying => run(Array.from({length:10},(_,i)=>({
-  ...base(i),impact_offset:i<6&&i%2?20:0,impact_height:0,ball_speed:i<6&&i%2?101+i/10:110+i/10,
+ const strike = (varying, name='7 Iron') => run(Array.from({length:10},(_,i)=>({
+  ...base(i),club:name,impact_offset:i<6&&i%2?20:0,impact_height:0,ball_speed:i<6&&i%2?101+i/10:110+i/10,
   carry:varying?(i%2?170:135)+i/10:155+i/10,
  })),'right');
  const starts=[];
@@ -934,17 +934,21 @@ const examinerFollowUp = vm.runInContext(`(() => {
    ...base(i),launch_dir:side*3,offline:side*9,spin_axis:0,
   })),hand)});
  }
- return {stable:strike(false),variable:strike(true),starts};
+ return {stable:strike(false),variable:strike(true),driver:strike(false,'Driver'),starts};
 })()`,context);
-const efficiencyTitle = /data-report-en="Get more ball speed at the same club speed" data-report-zh="在相同桿速下提高球速"/;
+const ironTitle = /data-report-en="Make contact closer to the centre" data-report-zh="把擊球點移近桿面中心"/;
+const driverTitle = /data-report-en="Move toward the driver strike zone" data-report-zh="把擊球點移近一號木目標區"/;
 assert.equal(examinerFollowUp.stable.carry,"PASS");
 assert.deepEqual(plain(examinerFollowUp.stable.keys),["StrikeQuality"]);
-assert.match(examinerFollowUp.stable.titles[0],efficiencyTitle);
+assert.match(examinerFollowUp.stable.titles[0],ironTitle);
 assert.equal(examinerFollowUp.variable.carry,"FAIL");
 assert.deepEqual(plain(examinerFollowUp.variable.keys),["Distance","StrikeQuality"]);
 assert.match(examinerFollowUp.variable.titles[0],/data-report-en="Make your carry more repeatable"/);
-assert.match(examinerFollowUp.variable.titles[1],efficiencyTitle);
-for(const sample of [examinerFollowUp.stable,examinerFollowUp.variable,...examinerFollowUp.starts]){
+assert.match(examinerFollowUp.variable.titles[1],ironTitle);
+assert.equal(examinerFollowUp.driver.carry,"PASS");
+assert.deepEqual(plain(examinerFollowUp.driver.keys),["StrikeQuality"]);
+assert.match(examinerFollowUp.driver.titles[0],driverTitle);
+for(const sample of [examinerFollowUp.driver,examinerFollowUp.stable,examinerFollowUp.variable,...examinerFollowUp.starts]){
  for(const title of sample.titles){
   assert.ok([sample.work,sample.causes,sample.recap].every(html=>html.includes(title)));
  }
