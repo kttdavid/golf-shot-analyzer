@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "node dev.js",
     "test": "node scripts/test-diagnosis.mjs",
+    "test:physics": "node --test scripts/test-physics-dplane.mjs",
     "build": "node scripts/build-site.mjs",
     "validate": "node scripts/validate-site.mjs",
-    "check": "npm run build && npm run validate"
+    "check": "npm run test:physics && npm run build && npm run validate"
   },
   "engines": {
     "node": ">=18"
