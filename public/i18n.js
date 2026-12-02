@@ -84,7 +84,7 @@ var EX={
 'Shaded zone':'陰影區',
 'Hover over or tap a dot to see what kind of shot it was.':'將滑鼠移到圓點上或點一下，可以看到那一球的類型。',
 'Oval = the area that holds all of your shots. The smaller the oval, the tighter your group.':'橢圓 = 涵蓋你所有球的區域。橢圓越小，球越集中。',
-'What your shots are telling us':'從球路看出什麼','What may be causing your ball flight':'哪些桿頭數據可能和這個球路有關','Below are the club numbers most likely linked to the ball-flight issues above.':'這些桿頭數據可能解釋上面的球路問題。','Priority 1':'優先重點 1','Priority 2':'優先重點 2','Why it matters here:':'可能怎麼影響球路：','Key example:':'其中一球：','See other measurements':'查看其他量測數據',
+'What your shots are telling us':'從球路看出什麼','What may be causing your ball flight':'哪些桿頭數據可能和這個球路有關','Below are the club numbers most likely linked to the ball-flight issues above.':'這些桿頭數據可能解釋上面的球路問題。','Priority 1':'優先重點 1','Priority 2':'優先重點 2','Why it matters here:':'可能怎麼影響球路：','Key example:':'其中一球：','See other measurements':'查看其他量測數據','See the evidence behind each practice priority.':'查看每項優先練習重點背後的證據。',
 '🧭 Where it starts':'🧭 起飛方向','↪️ How it curves':'↪️ 球路弧度','🎯 Where it finishes':'🎯 落點','📈 How high it flies':'📈 彈道高度',
 'On track':'達標','Profile only':'球路輪廓','Needs attention':'需要留意','Consistency problem':'穩定度問題','Pattern problem':'固定問題','Pattern and consistency problem':'固定與穩定度問題','Just observing':'僅供觀察',
 'Direction':'方向','Distance':'距離','Average carry:':'平均飛行距離：','Your ball flight height':'你的彈道高度','usual height for this club':'這支球桿的一般高度',

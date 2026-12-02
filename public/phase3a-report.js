@@ -537,6 +537,8 @@
       const lead = clubCards[0]?.title ?? (remarks.length ? remarks[0] : null);
       return { club: group.club, landing, landingPassed: landingAccuracy.verdict === 'pass',
         metGoals: requested.filter(goal => goal.status === 'match').map(goalCopy), flight: flightCopy[ballFlightConsistency.status], goals, shapesLine,
+        shapeGoal: goalMatch.target ? goalCopy(goalMatch) : null,
+        heightGoal: heightGoal.target ? goalCopy(heightGoal) : null,
         failed, summary: join([landing, failLine, lead ? pair(lead.en + (lead.en.endsWith('.') ? '' : '.'), lead.zh + (lead.zh.endsWith('。') ? '' : '。')) : null]
           .filter(Boolean)),
         checks: Object.entries(consistency).map(([dimension, result]) => consistencyLine(dimension, result)),
