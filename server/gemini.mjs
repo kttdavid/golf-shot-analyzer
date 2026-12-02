@@ -62,6 +62,35 @@ function providerError(error, stage) {
   return new AnalysisError(code === "ai_unavailable" ? 502 : 503, code);
 }
 
+function compactEvidence(session) {
+  return session.groups.flatMap(group => {
+    const references = [{ kind: "shot_count", group: group.id }];
+    if (group.accuracy.eligible) references.push({ kind: "accuracy", group: group.id });
+    if (Object.keys(group.shapes).length) references.push({ kind: "shapes", group: group.id });
+    for (const field of ["carry", "apex", "offline", "launch_dir"]) {
+      if (group.consistency[field]?.status && group.consistency[field].status !== "INSUFFICIENT_DATA") {
+        references.push({ kind: "consistency", group: group.id, field });
+      }
+    }
+    return references;
+  });
+}
+
+function validateCompactReport(raw, session, references) {
+  const compact = z.strictObject({
+    ref: z.number().int().min(1).max(references.length),
+    summary: z.strictObject({ en: z.string(), zh: z.string() }),
+    observation: z.strictObject({ en: z.string(), zh: z.string() }),
+  }).parse(JSON.parse(raw));
+  const evidence = [references[compact.ref - 1]];
+  const report = validateReport(JSON.stringify({
+    main_problem: { copy: compact.summary, evidence },
+    evidence: [{ copy: compact.observation, evidence }],
+    strengths: [], physics_interpretation: [], improvement_focuses: [], uncertainties: [], next_session_goal: null,
+  }), session);
+  return { ...report, limited: true };
+}
+
 export async function analyzeSession(input, { client, model, signal }) {
   const parsed = sessionSchema.safeParse(input);
   if (!parsed.success) throw new AnalysisError(400, "invalid_session");
@@ -108,13 +137,21 @@ export async function analyzeSession(input, { client, model, signal }) {
     });
     if (signal?.aborted) throw error;
   }
+  if (response.promptFeedback?.blockReason || response.candidates?.[0]?.finishReason === "SAFETY") {
+    throw new AnalysisError(502, "invalid_model_report");
+  }
+  const references = compactEvidence(session);
+  const available = references.map((reference, index) => ({ ref: index + 1, ...reference }));
   let corrected;
   try {
     corrected = await client.models.generateContent({
       model, contents, config: {
         ...config,
-        systemInstruction: coachingInstructions + "\nThe previous report failed verification. Write a shorter report from scratch. Keep all required keys. Use plain qualitative prose without digits, written-out numbers, shot numbers, or citation placeholders. Supply one evidence reference per statement using an actual group ID and an official result or a reading present in that shot. For a shot reference use {kind, group, shot, fields}. Omit irrelevant keys on each reference. Use an empty array for optional details or focuses when the evidence is unclear. Set next_session_goal to null if there is no supported goal. Return only JSON matching: "
-          + JSON.stringify(geminiSchema),
+        systemInstruction: "The previous report failed verification. Interpret the supplied golf session briefly. Return only JSON with this structure: "
+          + '{"ref":1,"summary":{"en":"...","zh":"..."},"observation":{"en":"...","zh":"..."}}. '
+          + "Pick one reference from this list: " + JSON.stringify(available)
+          + ". Write a short overall summary and a distinct practical observation in English and Traditional Chinese. Both must be supported by the selected reference. Describe ball flight without numbers, shot labels, placeholders, or claims about causes. Respect the indicated shot intention.",
+
       },
     });
   } catch (error) {
@@ -122,7 +159,8 @@ export async function analyzeSession(input, { client, model, signal }) {
     throw providerError(error, "verification_retry");
   }
   try {
-    return verify(corrected);
+    if (corrected.candidates?.[0]?.finishReason !== "STOP" || !corrected.text) throw new Error("Incomplete report");
+    return validateCompactReport(corrected.text, session, references);
   } catch {
     throw new AnalysisError(502, "invalid_model_report");
   }

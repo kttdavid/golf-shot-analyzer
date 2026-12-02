@@ -2126,6 +2126,11 @@ function drawPhase3A(decision,duplicates,report){
     :reportCopyHtml('Plausible physical relationship','可能的物理關聯');
    return '<div class="analysis-interpretation"><b>'+label+'</b>'+statement(item)+'</div>';
   }).join('')+'</details>';
+ if(report.limited)$('analysis-evidence').insertAdjacentHTML('beforeend','<p class="mut">'+reportCopyHtml(
+  'This report contains a verified summary. Gemini did not provide enough verifiable detail for coaching priorities.',
+  '這份報告提供已核實的摘要。Gemini 未提供足夠可核實的細節以列出改善重點。')+'</p>');
+ $('strong').parentElement.classList.toggle('hide',!!report.limited);
+ $('weak').parentElement.classList.toggle('hide',!!report.limited);
  $('strong').innerHTML=report.strengths.length?report.strengths.map(statement).join('')
   :'<p>'+reportCopyHtml('No clear strength stood out in these readings.','這組量測未顯示明確的優勢。')+'</p>';
  $('weak').innerHTML=report.improvement_focuses.length?report.improvement_focuses.map(item=>
