@@ -449,7 +449,244 @@
     return mechanisms.filter(item => channels.has(item.channel));
   }
 
+  // Reference-only snapshot of the existing report's RADREF, LPREF, DIRREF,
+  // AOAREF and geometryAverageAssessment. No new benchmark values are defined.
+  const clubGeometry = {
+    wedge: { radius: [34, 36], attack: [-10.4, -4.5] },
+    short: { radius: [36.5, 38], lowPoint: [3, 6.5], direction: -4, attack: [-8.2, -3.4] },
+    mid: { radius: [38, 40.5], lowPoint: [2, 5], direction: -3, attack: [-6.5, -2.5] },
+    long: { radius: [41, 43], lowPoint: [1, 4], direction: -3, attack: [-4.7, -1.1] },
+    hyb: { radius: [43, 45.5], lowPoint: [0, 3], attack: [-2.7, -0.3] },
+    wood: { radius: [46, 49], lowPoint: [-0.5, 1], attack: [-1, 0.5] },
+    drv: { radius: [50, 55], lowPoint: [-4, 0], direction: 2, attack: [0, 3.4] },
+  };
+
+  function approvedReferences(shot) {
+    const sevenIron = /^7\s*iron$/i.test(shot.club?.trim() ?? '');
+    const namedCategory = sevenIron ? 'mid' : /^driver$/i.test(shot.club?.trim() ?? '') ? 'drv' : null;
+    const category = shot.clubCategory ?? namedCategory;
+    if (namedCategory && category !== namedCategory) return null;
+    if (!own(clubGeometry, category)) return null;
+    const { radius, lowPoint, direction, attack } = clubGeometry[category];
+    const plane = category === 'drv' ? [45, 51] : category === 'wedge' ? [65, 89] : sevenIron ? [55, 63] : null;
+    const hand = shot.handedness === 'left' ? -1 : shot.handedness === 'right' ? 1 : null;
+    return {
+      source: 'existing_report_club_references', category, plane, radius: [...radius],
+      lowPoint: lowPoint ? [...lowPoint] : null, attack: [...attack],
+      neutralDirection: direction == null || hand == null ? null : hand * direction,
+    };
+  }
+
+  function geometryScenarios(shot, references) {
+    if (!references || geometry.some(field => shot.values[field] != null)) return null;
+    const { plane, radius, lowPoint, neutralDirection } = references;
+    const attack = shot.values.attackAngle ?? null, path = shot.values.clubPath ?? null;
+    const engine = window.PhysicsSwingGeometry;
+    const scenarios = [];
+    const record = (method, input, result, assumptions, dependencies) => {
+      scenarios.push({ method, inputs: input, status: result.status, assumptions,
+        dependencies: ancestry(shot.measurements, dependencies),
+        solutions: result.solutions });
+    };
+    if (plane && ['left', 'right'].includes(shot.handedness)) {
+      const sampledPlanes = [plane[0], (plane[0] + plane[1]) / 2, plane[1]];
+      for (const swingPlane of sampledPlanes) {
+        const base = { handedness: shot.handedness, swingPlane, lengthUnit: 'in' };
+        for (const swingRadius of radius) {
+          const input = { ...base, swingRadius };
+          if (attack != null && path != null) {
+            const deliveryInput = { ...input, attackAngle: attack, clubPath: path };
+            record('inferSwingDirection', deliveryInput, engine.inferSwingDirection(deliveryInput),
+              ['Reference plane and radius sampled from approved ranges.'], ['attackAngle', 'clubPath']);
+          } else if (neutralDirection != null && (attack != null || path != null)) {
+            const method = attack != null ? 'fromAttackAngle' : 'fromClubPath';
+            const field = attack != null ? 'attackAngle' : 'clubPath';
+            const oneAngle = { ...input, swingDirection: neutralDirection, [field]: attack ?? path };
+            record(method, oneAngle, engine[method](oneAngle),
+              ['Assumes the neutral-path Swing Direction reference for illustration.'], [field]);
+          } else if (neutralDirection != null && lowPoint) {
+            for (const lowPointDistance of lowPoint) {
+              const arc = { ...input, swingDirection: neutralDirection, lowPointDistance };
+              record('fromLowPointDistance', arc, engine.fromLowPointDistance(arc),
+                ['No measured delivery anchor. Reference-only circle with a neutral-path direction and signed target projection.'], []);
+            }
+          }
+        }
+      }
+    }
+    return {
+      status: scenarios.length ? 'CONDITIONAL_REFERENCE_SCENARIOS' : 'REFERENCE_LIMITS_ONLY',
+      references, scenarios, missingGeometry: [...geometry],
+      assumptions: ['Plane endpoints and midpoint, radius endpoints and low-point endpoints are samples. They are not extrema of the solution space or estimates of the shot.'],
+    };
+  }
+
+  function benchmarkCheck(shot, factor) {
+    const key = { attackAngle: 'attack', swingPlane: 'plane', swingRadius: 'radius', lowPointDistance: 'lowPoint' }[factor];
+    const reference = key && shot.approvedReferences?.[key];
+    const value = shot.values[factor];
+    const unit = key === 'radius' || key === 'lowPoint' ? 'in' : 'deg';
+    if (!reference || value == null || shot.readings[factor]?.reported.unit !== unit) return null;
+    const [low, high] = reference;
+    return {
+      shotId: shot.id, model: 'approved_club_reference', reference, unit, value,
+      status: value < low ? 'BELOW_REFERENCE' : value > high ? 'ABOVE_REFERENCE' : 'INSIDE_REFERENCE',
+      deviationFromRange: value < low ? value - low : value > high ? value - high : 0,
+      dependencies: ancestry(shot.measurements, [factor]),
+      assumptions: ['A club reference describes context. It does not establish the cause or a target for this player.'],
+    };
+  }
+
+  function headingConstraint(shot, factor) {
+    if (!centered(shot, ['launchDirection']) || shot.faceReference !== 'local'
+      || shot.clubFamily == null || shot.clubFamily === 'wedge') return null;
+    const other = factor === 'faceAngle' ? 'clubPath' : 'faceAngle';
+    const launch = shot.values.launchDirection, origin = shot.values[other];
+    if (shot.values[factor] != null || ![launch, origin].every(Number.isFinite)) return null;
+    const delta = wrap(launch - origin);
+    const low = factor === 'faceAngle' ? Math.min(delta, 2 * delta) : delta < 0 ? -90 : 2 * delta;
+    const high = factor === 'faceAngle' ? Math.max(delta, 2 * delta) : delta < 0 ? 2 * delta : 90;
+    const min = Math.max(-90, low), max = Math.min(90, high);
+    const status = Math.abs(delta) >= (factor === 'faceAngle' ? 90 : 45) ? 'NO_SOLUTION_ON_BRANCH'
+      : factor === 'clubPath' && delta === 0 ? 'UNDERDETERMINED' : 'CONDITIONAL_INTERVAL';
+    return {
+      shotId: shot.id, status, model: 'face_dominant_launch_envelope', unit: 'deg',
+      origin, relativeInterval: status === 'CONDITIONAL_INTERVAL' ? [min, max] : null,
+      endpointsIncluded: status === 'CONDITIONAL_INTERVAL' ? [min !== -90, max !== 90] : null,
+      dependencies: ancestry(shot.measurements, [other, 'launchDirection', ...centerDependencies({ id: 'start_envelope' }, shot)]),
+      assumptions: ['Verified centered local face. Launch lies between face direction and the midpoint toward path on the forward angular branch.'],
+    };
+  }
+
+  function sessionReferences(problem, cases, pairs, shots) {
+    const affected = new Set(problem.shotIds);
+    return cases.flatMap(shot => {
+      const pairedIds = pairs.filter(pair => pair.shotId === shot.id).map(pair => pair.referenceId);
+      const declared = unique([...pairedIds, ...(problem.referenceShotIds ?? [])]);
+      const ids = declared.length ? declared : [...shots.keys()];
+      return ids.flatMap(id => {
+        const reference = shots.get(id);
+        if (!reference || affected.has(id) || shot.handedness !== reference.handedness) return [];
+        const clubKey = item => item.club?.trim().toLowerCase();
+        const sameClub = shot.clubId || reference.clubId ? shot.clubId && shot.clubId === reference.clubId
+          : clubKey(shot) && clubKey(shot) === clubKey(reference);
+        if (!sameClub) return [];
+        const observed = difference(shot, reference, problem.metric);
+        if (observed == null || !sameDirection(observed, problem.direction)) return [];
+        return [{ shot, reference, source: declared.length ? 'DECLARED_REFERENCE' : 'SESSION_OUTCOME_REFERENCE', observed }];
+      });
+    });
+  }
+
+  function launchComponentChange(factor, shot, reference) {
+    if (!['ballSpeed', 'launchAngle'].includes(factor)) return null;
+    const { ballSpeed: speed, launchAngle: angle } = reference.values;
+    const value = shot.values[factor];
+    if (![angle, value].every(Number.isFinite)) return null;
+    if (!Number.isFinite(speed)) {
+      return factor === 'launchAngle' ? {
+        model: 'launch_direction_unit_vector', unit: 'ratio',
+        verticalDelta: Math.sin(value * RAD) - Math.sin(angle * RAD),
+        horizontalDelta: Math.cos(value * RAD) - Math.cos(angle * RAD),
+        heldAtReference: {},
+      } : null;
+    }
+    const changedSpeed = factor === 'ballSpeed' ? value : speed;
+    const changedAngle = factor === 'launchAngle' ? value : angle;
+    return {
+      model: 'launch_velocity_components', unit: 'mph',
+      verticalDelta: changedSpeed * Math.sin(changedAngle * RAD) - speed * Math.sin(angle * RAD),
+      horizontalDelta: changedSpeed * Math.cos(changedAngle * RAD) - speed * Math.cos(angle * RAD),
+      heldAtReference: factor === 'ballSpeed' ? { launchAngle: angle } : { ballSpeed: speed },
+    };
+  }
+
+  function channelPattern(channel, problem, shot, reference, contextFields, allowBridge = true) {
+    const delta = difference(shot, reference, channel);
+    if (delta == null) return { status: 'CHANNEL_UNMEASURED', delta };
+    if (delta === 0) return { status: 'CHANNEL_UNCHANGED', delta };
+    const component = launchComponentChange(channel, shot, reference);
+    const involved = component?.model === 'launch_velocity_components' ? ['ballSpeed', 'launchAngle'] : [channel];
+    contextFields.push(...involved);
+    let direction = null;
+    if (channel === problem.metric || problem.metric === 'offline' && ['launchDirection', 'spinAxis'].includes(channel)) {
+      direction = Math.sign(delta);
+    } else if (['carry', 'apex'].includes(problem.metric)) {
+      if (component) direction = Math.sign(component.verticalDelta);
+      else if (channel === 'ballSpeed') direction = Math.sign(delta);
+    }
+    if (direction == null && allowBridge && ['clubPath', 'attackAngle'].includes(channel)) {
+      const links = mechanisms.filter(mechanism => mechanism.factors.includes(channel) && ballChannels.includes(mechanism.channel));
+      const bridges = links.flatMap(mechanism => {
+        const downstream = channelPattern(mechanism.channel, problem, shot, reference, [], false);
+        const prediction = evaluateMechanism(mechanism, channel, shot, reference, delta);
+        if (downstream.status !== 'CHANNEL_CHANGE_ALIGNS' || !prediction || !sameDirection(prediction.sign, downstream.delta)) return [];
+        const fields = localFields(mechanism, channel, prediction);
+        const observed = [...new Set([...(downstream.involved ?? []), mechanism.channel, problem.metric])];
+        if (![shot, reference].every(item => independent(item, observed, fields) && independent(item, fields, observed))) return [];
+        return [{ channel: mechanism.channel, mechanism: mechanism.id, fields: [...fields, ...observed] }];
+      });
+      if (bridges.length) {
+        const ancestryFields = bridges.flatMap(bridge => bridge.fields);
+        contextFields.push(...ancestryFields);
+        return { status: 'CHANNEL_CHANGE_ALIGNS', delta, involved: [channel], bridges };
+      }
+    }
+    return {
+      status: direction == null ? 'CHANNEL_CHANGE_DIRECTION_UNRESOLVED'
+        : sameDirection(direction, problem.direction) ? 'CHANNEL_CHANGE_ALIGNS' : 'CHANNEL_CHANGE_OPPOSES',
+      delta, component, involved,
+    };
+  }
+
+  function relevanceFor(mechanism, factor, problem, refs, shotConstraints) {
+    const evidence = refs.map(({ shot, reference, source, observed }) => {
+      const fields = [problem.metric, mechanism.channel, ...inputFields(factor)];
+      // A launch quantity is the changed channel even when the immediate
+      // response of this mechanism is the downstream flight outcome.
+      const channel = mechanism.id === 'flight_transport' ? factor : mechanism.channel;
+      const pattern = channelPattern(channel, problem, shot, reference, fields);
+      const gear = mechanism.id === 'wood_gear_effect';
+      const changed = gear ? difference(shot, reference, 'strikeOffset') : factorDifference(shot, reference, factor);
+      const prediction = changed == null || changed === 0 || mechanism.id === 'flight_transport'
+        ? null : evaluateMechanism(mechanism, factor, shot, reference, changed);
+      const modelInputs = prediction ? localFields(mechanism, factor, prediction) : [];
+      fields.push(...modelInputs);
+      const supportingFields = [...new Set([...(pattern.involved ?? [channel]), problem.metric])];
+      const upstream = supportingFields.filter(field => field !== problem.metric);
+      const channelIndependent = [shot, reference].every(item => independent(item, supportingFields)
+        && independent(item, upstream, [problem.metric]) && independent(item, [problem.metric], upstream));
+      const factorIndependent = mechanism.id === 'flight_transport' || modelInputs.length > 0
+        && [shot, reference].every(item => independent(item, supportingFields, modelInputs)
+          && independent(item, modelInputs, supportingFields));
+      let status = pattern.status;
+      if (pattern.status === 'CHANNEL_CHANGE_ALIGNS') {
+        if (!channelIndependent) status = 'DESCRIPTIVE_ONLY';
+        else if (changed == null) status = 'RELEVANT_CHANNEL_FACTOR_UNMEASURED';
+        else if (changed === 0) status = 'FACTOR_UNCHANGED';
+        else if (mechanism.id === 'flight_transport') status = 'DATA_SUPPORTED_RELEVANCE';
+        else if (!prediction) status = 'FACTOR_CHANGE_DIRECTION_UNRESOLVED';
+        else if (!factorIndependent) status = 'DESCRIPTIVE_ONLY';
+        else status = sameDirection(prediction.sign, pattern.delta) ? 'DATA_SUPPORTED_RELEVANCE' : 'FACTOR_CHANGE_OPPOSES';
+      }
+      return {
+        shotId: shot.id, referenceId: reference.id, source, status, channel, outcomeDelta: observed,
+        channelDelta: pattern.delta, factorDelta: changed, sensitivity: pattern.component ?? null, bridges: pattern.bridges ?? [],
+        predictedResponseDelta: prediction?.predictedDelta ?? null,
+        dependencies: {
+          affected: ancestry(shot.measurements, [...fields, ...centerDependencies(mechanism, shot)]),
+          reference: ancestry(reference.measurements, [...fields, ...centerDependencies(mechanism, reference)]),
+        },
+      };
+    });
+    return {
+      observations: evidence,
+      constraints: shotConstraints,
+    };
+  }
+
   function hypotheses(problem, cases, pairs, shots) {
+    const refs = sessionReferences(problem, cases, pairs, shots);
     const candidates = new Map();
     for (const mechanism of relevantMechanisms(problem.metric)) {
       if (mechanism.id === 'wood_gear_effect' && cases.length && !cases.some(mayUseGearEffect)) continue;
@@ -471,7 +708,14 @@
           }
           return [];
         });
-        candidate.mechanisms.push({ id: mechanism.id, response: mechanism.channel, assumptions: mechanism.assumptions, checks });
+        const constraints = cases.flatMap(shot => {
+          const heading = mechanism.id === 'start_envelope' ? headingConstraint(shot, factor) : null;
+          return [heading, benchmarkCheck(shot, factor), ...shot.inverses.filter(inverse => inverse.factor === factor),
+            geometry.includes(factor) && shot.geometryScenarios ? { shotId: shot.id, status: shot.geometryScenarios.status,
+              model: 'approved_geometry_reference_scenarios', source: 'observations.geometryScenarios' } : null].filter(Boolean);
+        });
+        const relevance = relevanceFor(mechanism, factor, problem, refs, constraints);
+        candidate.mechanisms.push({ id: mechanism.id, response: mechanism.channel, assumptions: mechanism.assumptions, checks, relevance });
         for (const pair of pairs) {
           const evidence = association(mechanism, factor, problem, pair, shots);
           if (evidence) candidate.comparisons.push({ mechanism: mechanism.id, ...evidence });
@@ -480,6 +724,20 @@
     }
     for (const candidate of candidates.values()) {
       if (candidate.comparisons.some(comparison => comparison.status === 'SUPPORTED')) candidate.level = 'COMPARISON_SUPPORTED_ASSOCIATION';
+      const records = candidate.mechanisms.flatMap(mechanism => mechanism.relevance.observations);
+      const counts = {}, shotIdsByStatus = {};
+      for (const record of records) {
+        counts[record.status] = (counts[record.status] ?? 0) + 1;
+        (shotIdsByStatus[record.status] ??= new Set()).add(record.shotId);
+      }
+      candidate.relevance = {
+        counts,
+        shotIdsByStatus: Object.fromEntries(Object.entries(shotIdsByStatus)
+          .map(([status, ids]) => [status, unique([...ids])])),
+        status: counts.DATA_SUPPORTED_RELEVANCE ? 'DATA_SUPPORTED_RELEVANCE'
+          : records.some(record => record.channelDelta != null) ? 'OBSERVED_CONTEXT' : candidate.mechanisms.some(mechanism => mechanism.relevance.constraints.length)
+            ? 'CONDITIONAL_MODEL_ONLY' : 'PHYSICAL_POSSIBILITY_ONLY',
+      };
     }
     return [...candidates.values()].sort((a, b) => compareText(a.factor, b.factor));
   }
@@ -492,6 +750,11 @@
     }
     const shots = new Map(rawShots.filter(shot => ids.get(shot.id) === 1)
       .sort((a, b) => compareText(a.id, b.id)).map(raw => [raw.id, context(raw)]));
+    for (const shot of shots.values()) {
+      shot.inverses = [...swingInverses(shot), dPlaneInverse(shot)].filter(Boolean);
+      shot.approvedReferences = approvedReferences(shot);
+      shot.geometryScenarios = geometryScenarios(shot, shot.approvedReferences);
+    }
     const pairs = [...(input?.comparisons ?? [])].sort((a, b) =>
       compareText(a.shotId, b.shotId) || compareText(a.referenceId, b.referenceId)
       || Number(b.isolationVerified === true) - Number(a.isolationVerified === true));
@@ -520,7 +783,9 @@
           ...reading, level: reading.reported.provenance === 'measured' ? 'MEASURED_OBSERVATION' : 'REPORTED_OBSERVATION',
         }])),
         residuals: shot.residuals,
-        inverses: [...swingInverses(shot), dPlaneInverse(shot)].filter(Boolean),
+        inverses: shot.inverses,
+        approvedReferences: shot.approvedReferences,
+        geometryScenarios: shot.geometryScenarios,
       })),
       outcomes,
       duplicateShotIds: unique([...ids].filter(([, count]) => count > 1).map(([id]) => id)),

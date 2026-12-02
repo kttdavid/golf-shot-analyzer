@@ -234,3 +234,111 @@ test("Missing geometry and priorities stay independent, including input order", 
   assert.equal(candidate(result, "swingPlane").level, P);
   assert.equal(result.outcomes[0].primaryFactor, null);
 });
+
+const relevance = (result, factor, id) => candidate(result, factor).mechanisms.find(item => item.id === id).relevance;
+const carryContext = { launchAngle: degrees(14), ballSpeed: reading(140, "mph"), carry: reading(235, "yd"),
+  attackAngle: attack(1), dynamicLoft: degrees(17) };
+
+test("Equal short carry distinguishes lower launch from lower ball speed using session references", () => {
+  const reference = shot("reference", carryContext);
+  const solve = overrides => analyze({
+    shots: [reference, shot("miss", { ...carryContext, carry: reading(210, "yd"), ...overrides })],
+    problems: [problem("carry")],
+  });
+  const lowLaunch = solve({ launchAngle: degrees(8), dynamicLoft: degrees(11) });
+  const lowSpeed = solve({ ballSpeed: reading(120, "mph") });
+  for (const [result, changed, unchanged] of [
+    [lowLaunch, "launchAngle", "ballSpeed"], [lowSpeed, "ballSpeed", "launchAngle"],
+  ]) {
+    const observed = relevance(result, changed, "flight_transport").observations[0];
+    assert.equal(observed.status, "DATA_SUPPORTED_RELEVANCE");
+    assert.equal(observed.source, "SESSION_OUTCOME_REFERENCE");
+    assert.equal(observed.outcomeDelta, -25);
+    assert.equal(observed.sensitivity.unit, "mph");
+    assert.ok(observed.sensitivity.verticalDelta < 0);
+    assert.equal(relevance(result, unchanged, "flight_transport").observations[0].status, "CHANNEL_UNCHANGED");
+    assert.equal(candidate(result, changed).level, P);
+    assert.equal(result.outcomes[0].primaryFactor, null);
+  }
+  approx(relevance(lowLaunch, "launchAngle", "flight_transport").observations[0].sensitivity.verticalDelta,
+    140 * (Math.sin(8 * Math.PI / 180) - Math.sin(14 * Math.PI / 180)));
+  assert.equal(relevance(lowLaunch, "dynamicLoft", "vertical_launch").observations[0].status, "DATA_SUPPORTED_RELEVANCE");
+  assert.equal(relevance(lowSpeed, "dynamicLoft", "vertical_launch").observations[0].status, "CHANNEL_UNCHANGED");
+  assert.equal(relevance(lowSpeed, "clubSpeed", "speed_transfer").observations[0].status, "RELEVANT_CHANNEL_FACTOR_UNMEASURED");
+});
+
+test("Mixed strike conditions and session patterns retain competing measured changes", () => {
+  const reference = shot("reference", carryContext);
+  const args = {
+    shots: [reference, shot("both", { ...carryContext, carry: reading(205, "yd"), ballSpeed: reading(122, "mph"),
+      launchAngle: degrees(9), dynamicLoft: degrees(12) }),
+    shot("angle", { ...carryContext, carry: reading(210, "yd"), launchAngle: degrees(8), dynamicLoft: degrees(11) })],
+    problems: [{ ...problem("carry"), shotIds: ["both", "angle"], referenceShotIds: ["reference"] }],
+  };
+  const result = analyze(args);
+  assert.equal(candidate(result, "launchAngle").relevance.counts.DATA_SUPPORTED_RELEVANCE, 2);
+  assert.equal(candidate(result, "ballSpeed").relevance.counts.DATA_SUPPORTED_RELEVANCE, 1);
+  assert.equal(candidate(result, "ballSpeed").relevance.counts.CHANNEL_UNCHANGED, 1);
+  assert.equal(result.outcomes[0].primaryFactor, null);
+  assert.deepEqual(result, analyze({ ...args, shots: [...args.shots].reverse() }));
+});
+
+test("Entirely missing geometry uses approved club ranges without filling in measurements", () => {
+  const observed = analyze({
+    shots: [shot("miss", { attackAngle: attack(-4), clubPath: path(1), carry: reading(213, "yd") }, { club: "7 Iron" })],
+    problems: [problem("carry")],
+  });
+  const geometry = observed.observations[0].geometryScenarios;
+  assert.equal(geometry.status, "CONDITIONAL_REFERENCE_SCENARIOS");
+  assert.equal(geometry.references.source, "existing_report_club_references");
+  assert.equal(JSON.stringify(geometry.references.plane), "[55,63]");
+  assert.equal(JSON.stringify(geometry.references.radius), "[38,40.5]");
+  assert.equal(geometry.scenarios.length, 6);
+  assert.equal(new Set(geometry.scenarios.map(s => s.solutions[0].swingDirection)).size, 3);
+  for (const scenario of geometry.scenarios) {
+    approx(scenario.solutions[0].attackAngle, -4);
+    approx(scenario.solutions[0].clubPath, 1);
+    assert.ok(scenario.dependencies.fields.includes("attackAngle"));
+  }
+  assert.ok(!Object.hasOwn(observed.observations[0].readings, "swingPlane"));
+  assert.equal(candidate(observed, "swingPlane").relevance.status, "CONDITIONAL_MODEL_ONLY");
+  assert.equal(candidate(observed, "swingPlane").level, P);
+
+  const ballOnly = analyze({ shots: [shot("miss", { carry: reading(200, "yd") }, { clubCategory: "drv" })] });
+  const driver = ballOnly.observations[0].geometryScenarios;
+  assert.equal(JSON.stringify(driver.references.lowPoint), "[-4,0]");
+  assert.ok(driver.scenarios.some(s => s.solutions[0]?.lowPointDistance < 0));
+  assert.ok(driver.scenarios.every(s => s.dependencies.fields.length === 0));
+  assert.equal(analyze({ shots: [shot("miss", {}, { clubCategory: "hyb" })] })
+    .observations[0].geometryScenarios.status, "REFERENCE_LIMITS_ONLY");
+});
+
+test("Partial centered delivery constrains a missing angle and actual benchmark deviations stay descriptive", () => {
+  const result = analyze({
+    shots: [shot("miss", { clubPath: path(0), launchDirection: degrees(3), offline: reading(12, "yd"),
+      attackAngle: attack(-3) }, { club: "Driver" })],
+    problems: [problem("offline", 1)],
+  });
+  const face = relevance(result, "faceAngle", "start_envelope").constraints[0];
+  assert.equal(face.status, "CONDITIONAL_INTERVAL");
+  assert.equal(JSON.stringify(face.relativeInterval), "[3,6]");
+  assert.equal(result.observations[0].readings.faceAngle, undefined);
+  const attackReference = relevance(result, "attackAngle", "dplane_tilt").constraints
+    .find(item => item.model === "approved_club_reference");
+  assert.equal(attackReference.status, "BELOW_REFERENCE");
+  assert.equal(attackReference.deviationFromRange, -3);
+  assert.equal(candidate(result, "attackAngle").level, P);
+});
+
+test("A circular outcome estimate cannot establish data-supported relevance", () => {
+  const result = analyze({
+    shots: [shot("reference", carryContext), shot("miss", { ...carryContext, ballSpeed: reading(120, "mph"),
+      carry: reading(210, "yd", { dependsOn: ["velocityEstimate"] }),
+      velocityEstimate: reading(120, "mph", { dependsOn: ["ballSpeed"] }) })],
+    problems: [problem("carry")],
+  });
+  const evidence = relevance(result, "ballSpeed", "flight_transport").observations[0];
+  assert.equal(evidence.status, "DESCRIPTIVE_ONLY");
+  assert.ok(evidence.dependencies.affected.fields.includes("ballSpeed"));
+  assert.equal(candidate(result, "ballSpeed").level, P);
+});
