@@ -150,7 +150,7 @@ export async function analyzeSession(input, { client, model, signal }) {
         systemInstruction: "The previous report failed verification. Interpret the supplied golf session briefly. Return only JSON with this structure: "
           + '{"ref":1,"summary":{"en":"...","zh":"..."},"observation":{"en":"...","zh":"..."}}. '
           + "Pick one reference from this list: " + JSON.stringify(available)
-          + ". Write a short overall summary and a distinct practical observation in English and Traditional Chinese. Both must be supported by the selected reference. Describe ball flight without numbers, shot labels, placeholders, or claims about causes. Respect the indicated shot intention.",
+          + ". Write a short overall summary and a distinct practical observation in English and Traditional Chinese. Both must be supported by the selected reference. Describe ball flight without numbers, shot labels, placeholders, or claims about causes. Carry distance ends at landing. Total distance including roll is unavailable. Respect the indicated shot intention.",
 
       },
     });

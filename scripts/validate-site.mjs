@@ -119,7 +119,7 @@ assert.match(shotModel, /function eventDependency\(type,items,shots,options\)/);
 assert.match(shotModel, /function eventBaselineStable\(type,items,shots,options\)/);
 assert.match(worker, /\/shot-model\.js/);
 assert.match(app, /const decision=phase3aDecision\(\)/);
-assert.match(app, /drawPhase3A\(decision,duplicates,report\)/);
+assert.match(app, /drawPhase3A\(decision,duplicates,report,impact\)/);
 assert.match(app, /function outcomeSummary\(shots,club,consistency\)/);
 assert.match(shotModel, /function evaluateConsistency\(/);
 assert.doesNotMatch(app, /Measured outcome checks/);

@@ -1,6 +1,6 @@
 # Golf Shot Analyzer
 
-A bilingual golf-shot analyzer for launch-monitor CSV files. The app calculates the shot data and official assessments in the browser. Google Gemini writes the coaching report.
+A bilingual golf-shot analyzer for launch-monitor CSV files. The app calculates the shot data and official assessments in the browser. The original evidence-led coaching report includes verified commentary from Google Gemini.
 
 ## Commands
 
@@ -47,7 +47,7 @@ The endpoint validates and bounds the request, applies a deadline to model valid
 
 Importing CSV data and calculating the shot statistics happen locally in the browser. Selecting **Analyze my game** sends allowlisted, anonymized readings, selected settings and official assessment results to Google Gemini. The payload uses session-local shot numbers and generic club categories. Names, filenames, original identifiers and the raw CSV are excluded. Google may use free-tier requests to improve its products. Use synthetic data for free-tier tests and review Google's terms before sending player data. [Gemini API terms](https://aistudio.google.com/docs/terms)
 
-Charts and official checks come from the deterministic readings. Gemini writes the summary, strengths, up to two priorities, and the explanation of the evidence. The server inserts numbers from checked references. Assess the quality of the interpretation separately from the verified citations.
+The established assessment engine supplies the report structure, session summary, strengths, up to two priorities, and the original technical evidence. Gemini adds interpretation in the report and may add context to a priority when its evidence matches the same outcome and club. The server inserts numbers from checked references. If Gemini can only verify a short interpretation, the established findings and evidence remain visible.
 
 ## Glossary animations
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import worker from "../dist/server/index.js";
 
@@ -28,7 +29,7 @@ function node(tag = "") {
   };
 }
 
-async function browserSession(send, shortTimeout) {
+async function browserSession(send, shortTimeout, fixture = csv, handicap = "low") {
   const nodes = new Map();
   const document = {
     getElementById(id) {
@@ -64,13 +65,17 @@ async function browserSession(send, shortTimeout) {
     Object.assign(context, context.window);
   }
   const $ = id => document.getElementById(id);
-  for (const [id, value] of Object.entries({ "s-level": "low", "s-hand": "right", "s-club": "Driver", "s-mode": "normal" })) {
+  for (const [id, value] of Object.entries({ "s-level": handicap, "s-hand": "right", "s-club": "Driver", "s-mode": "normal" })) {
     $(id).value = value;
     $(id).onchange({ target: $(id) });
   }
   for (const id of ["p2", "load"]) $(id).classList.add("hide");
-  $("file").onchange({ target: { files: [new File([csv], marker + ".csv", { type:"text/csv" })], value: "" } });
+  $("file").onchange({ target: { files: [new File([fixture], marker + ".csv", { type:"text/csv" })], value: "" } });
   await vm.runInContext("uploadQueue", context);
+  $.referenceReport = async () => {
+    const legacy = await readFile(new URL("./fixtures/legacy-phase3-renderer.js", import.meta.url), "utf8");
+    vm.runInContext(legacy + "\ndrawLegacyPhase3A(phase3aDecision());", context);
+  };
   return $;
 }
 
@@ -121,7 +126,12 @@ test("the shipped Worker supports CSV → Gemini → report and keeps failures o
     if (active === "failure") {
       return Response.json({ error:{ code:429, message:"test quota", status:"RESOURCE_EXHAUSTED" } }, { status:429 });
     }
-    if (active === "invalid") {
+    if (active === "limited" && !requestBody.generationConfig.responseJsonSchema) {
+      const compact = { ref: 2, summary: { en: "Total distance was inconsistent.", zh: "總距離不穩。" },
+        observation: { en: "Most shots stayed in the target corridor.", zh: "大多數球落在目標區內。" } };
+      return Response.json({ candidates:[{ finishReason:"STOP", content:{ role:"model", parts:[{text:JSON.stringify(compact)}] } }] });
+    }
+    if (active === "invalid" || active === "limited") {
       const report = mockReport();
       report.evidence[0].evidence[0].shot = 60;
       return Response.json({ candidates:[{ finishReason:"STOP", content:{ role:"model", parts:[{text:JSON.stringify(report)}] } }] });
@@ -148,15 +158,31 @@ test("the shipped Worker supports CSV → Gemini → report and keeps failures o
   release();
   await click;
   assert.equal($("p2").classList.contains("hide"), false);
-  assert.match($("sum").innerHTML, /The typical carry held up/);
+  assert.match($("sum").innerHTML, /9 of 10 measured shots landed on target/);
+  assert.match($("analysis-evidence").innerHTML, /The typical carry held up/);
   assert.match($("analysis-evidence").innerHTML, /Shot 1 · Carry 193 yd/);
   assert.match($("analysis-evidence").innerHTML, /第 1 球・飛行距離 193 碼/);
   assert.match($("weak").innerHTML, /Reduce the short carry misses/);
-  assert.match($("strong").innerHTML, /Most shots stayed in the target corridor/);
+  assert.match($("strong").innerHTML, /9 of 10 measured shots landed on target/);
+  assert.match($("weak").innerHTML, /Technical analysis/);
   assert.match($("disp").innerHTML, /<svg/);
   assert.match($("cons").innerHTML, /Mean ± Tolerance/);
   assert.match($("gl-list").innerHTML, /Carry/);
   assert.equal(requests, 1);
+
+  const officialSummary = $("sum").innerHTML;
+  const originalStrengths = $("strong").innerHTML;
+  const priorities = [...$("weak").innerHTML.matchAll(/data-improvement-id="([^"]+)"/g)].map(match => match[1]);
+  assert.ok(priorities.length > 0);
+  active = "limited";
+  await $("go").onclick();
+  assert.equal($("p2").classList.contains("hide"), false);
+  assert.equal($("sum").innerHTML, officialSummary);
+  assert.equal($("strong").innerHTML, originalStrengths);
+  assert.deepEqual([...$("weak").innerHTML.matchAll(/data-improvement-id="([^"]+)"/g)].map(match => match[1]), priorities);
+  assert.match($("weak").innerHTML, /Technical analysis/);
+  assert.match($("analysis-evidence").innerHTML, /Most shots stayed in the target corridor/);
+  assert.doesNotMatch($("analysis-evidence").innerHTML, /Total distance|總距離/i);
 
   for (const [mode, message] of [["failure", /Gemini is busy/], ["invalid", /response could not be verified/],
     ["browser-timeout", /Gemini took too long/]]) {
@@ -168,4 +194,41 @@ test("the shipped Worker supports CSV → Gemini → report and keeps failures o
     assert.match($("err").innerHTML, message);
     assert.equal($("go").disabled, false);
   }
+});
+
+
+test("the driver fixture keeps the original report when Gemini returns only a summary", async t => {
+  const fixture = await readFile(new URL("./fixtures/golf_driver_10_shots.csv", import.meta.url), "utf8");
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    const request = input instanceof Request ? input : new Request(input, options);
+    if (request.method === "GET") return Response.json({
+      name: "models/gemini-fixture", supportedGenerationMethods: ["generateContent"],
+    });
+    const body = await request.json();
+    const session = JSON.parse(body.contents[0].parts[0].text);
+    assert.equal(session.context.handicap, "mid");
+    assert.equal(session.groups[0].accuracy.on_target, 5);
+    assert.equal(session.groups[0].shots[0].readings.carry, 151.7);
+    assert.equal(session.groups[0].shots[0].readings.total, undefined);
+    const compact = {
+      ref: 2,
+      summary: { en: "Total distance varied.", zh: "總距離有變動。" },
+      observation: { en: "The shots had mixed landing results.", zh: "落點表現有好有壞。" },
+    };
+    const output = body.generationConfig.responseJsonSchema ? {} : compact;
+    return Response.json({ candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text: JSON.stringify(output) }] } }] });
+  });
+  const $ = await browserSession((route, options) => worker.fetch(new Request(origin + route, { ...options, headers: {
+    ...options.headers, origin, "oai-authenticated-user-id": "mock-signed-in-visitor",
+  } }), { GEMINI_API_KEY: key, GEMINI_MODEL: "gemini-fixture" }), () => false, fixture, "mid");
+  await $("go").onclick();
+  assert.equal($("p2").classList.contains("hide"), false);
+  assert.doesNotMatch($("analysis-evidence").innerHTML, /total distance|總距離/i);
+  assert.match($("analysis-evidence").innerHTML, /mixed landing results/);
+  assert.match($("weak").innerHTML, /Technical analysis/);
+  assert.match($("sum").innerHTML, /5 of 10 measured shots landed on target/);
+  const sections = ["sum", "strong", "weak", "notable", "bridge", "cons", "disp", "flight"];
+  const current = sections.map(id => $(id).innerHTML);
+  await $.referenceReport();
+  assert.deepEqual(current, sections.map(id => $(id).innerHTML));
 });

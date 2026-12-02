@@ -285,7 +285,7 @@ export function validateReport(raw, session) {
     const prior = selected.get(item.outcome) ?? new Set();
     if (!supportedGroups.size || [...supportedGroups].some(group => prior.has(group))) fail();
     selected.set(item.outcome, new Set([...prior, ...supportedGroups]));
-    return renderCopy(item.copy, references);
+    return { ...renderCopy(item.copy, references), outcome: item.outcome, groups: [...supportedGroups] };
   });
   const goal = report.next_session_goal;
   let nextGoal = null;
@@ -293,7 +293,7 @@ export function validateReport(raw, session) {
     const references = resolve(goal);
     const targetGroups = outcomeGroups(goal.outcome, references, context, true);
     if (![...targetGroups].some(group => selected.get(goal.outcome)?.has(group))) fail();
-    nextGoal = renderCopy(goal.copy, references);
+    nextGoal = { ...renderCopy(goal.copy, references), outcome: goal.outcome, groups: [...targetGroups] };
   }
   return {
     main_problem: statement(report.main_problem),
