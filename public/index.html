@@ -83,14 +83,22 @@
   </section>
   <h2 style="margin-top:32px">Let’s break it down</h2>
   
-  <div class="card"><h3>Where your shots landed</h3><div id="disp"></div></div>
-  <div class="card"><h3>Your ball flight height</h3><div id="flight"></div></div>
-  <div id="other-measurements" class="card hide"><details class="more-impact"><summary>See other measurements</summary><div id="measurement-cards"></div></details></div>
-  <div class="card"><h3>Ball-flight assessments</h3><div id="bridge"></div><details id="more-impact" class="more-impact"><summary>See official consistency checks</summary><div id="cons"></div></details></div>
+  <div class="card"><h3>Where your shots landed</h3><div id="disp"></div><div id="landing-assessment"></div></div>
+  <div class="card"><h3>Your ball flight height</h3><div id="flight"></div><div id="height-assessment"></div></div>
+  <div class="card">
+    <h3>What may be causing your ball flight</h3>
+    <p class="mut factor-intro">See the evidence behind each practice priority.</p>
+    <div id="bridge"></div>
+    <details id="other-measurements" class="more-impact hide"><summary>See other measurements</summary><div id="measurement-cards"></div></details>
+  </div>
   
   <div id="clubs" class="hide"></div>
   
-  <div class="card" id="limits"></div>
+  <div class="card" id="limits"><details class="lm">
+    <summary>How sure are we? <span class="mut" style="font-weight:400;font-size:14px">(tap to see)</span></summary>
+    <div id="report-confidence"></div>
+    <details id="more-impact" class="more-impact"><summary>See official consistency checks</summary><div id="cons"></div></details>
+  </details></div>
   <div class="card" id="recap"></div>
   <div class="card"><details class="gl"><summary>Glossary: what do these numbers mean?</summary><dl id="gl-list"></dl></details></div>
   <div class="bar"><button class="btn ghost" id="again">← Analyze new shots</button></div>

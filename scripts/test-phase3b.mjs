@@ -14,7 +14,7 @@ export function testPhase3b(vm, context) {
     const legacy=window.Phase3AReport.buildReport(decision,hand);
     const report=window.Phase3AReport.buildReport(decision,hand,evidence);
     drawPhase3A(decision);
-    return JSON.parse(JSON.stringify({decision,evidence,legacy,report,html:$('weak').innerHTML}));
+    return JSON.parse(JSON.stringify({decision,evidence,legacy,report,html:$('weak').innerHTML+$('bridge').innerHTML}));
   }`, context);
   const csv = rows => {
     const columns = [...new Set(rows.flatMap(Object.keys))];

@@ -14,7 +14,7 @@ export async function testPhase3a(vm, context) {
       const decision=phase3aDecision();
       drawPhase3A(decision,duplicates);
       return JSON.parse(JSON.stringify({imported,duplicates,decision,before,report:window.Phase3AReport.buildReport(decision,hand),
-       rendered:{summary:$('sum').innerHTML,priorities:$('weak').innerHTML,assessments:$('bridge').innerHTML,checks:$('cons').innerHTML}}));
+       rendered:{summary:$('sum').innerHTML,priorities:$('weak').innerHTML+$('bridge').innerHTML,assessments:$('landing-assessment').innerHTML+$('height-assessment').innerHTML+$('report-confidence').innerHTML,checks:$('cons').innerHTML}}));
     };
   })()`, context);
   const C = [249, 250, 251, 248, 252, 249, 250, 251, 249, 251];
