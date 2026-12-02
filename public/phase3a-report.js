@@ -152,6 +152,59 @@
       + value.zh + '，上限 ' + (range ? '' : '±') + tolerance.zh + '。');
   }
 
+  const strengthMetrics = ['carry', 'apex', 'launch_dir', 'ball_speed', 'club_speed', 'offline'];
+
+  function describeStrengths(assessment, metGoals, hand) {
+    const { landingAccuracy: landing, consistency } = assessment;
+    const strengths = [...metGoals];
+    if (landing.onTarget > 0) {
+      strengths.push(pair(landing.onTarget + ' of ' + landing.eligible + ' shots with landing data finished in the target zone.',
+        '有落點資料的 ' + landing.eligible + ' 球中，' + landing.onTarget + ' 球落在目標區。'));
+    }
+
+    for (const key of strengthMetrics) {
+      const result = consistency[key];
+      if (result.status !== 'PASS') continue;
+      const label = labels[key];
+      const tolerance = measurement(result.tolerance, key);
+      if (result.method === 'TOTAL_RANGE') {
+        const range = measurement(result.observedRange, key);
+        strengths.push(pair(label.en + ' was steady: the range across ' + result.count + ' shots was ' + range.en + ', within the ' + tolerance.en + ' limit.',
+          label.zh + '表現穩定：' + result.count + ' 球的範圍為 ' + range.zh + '，在 ' + tolerance.zh + ' 的上限內。'));
+      } else {
+        strengths.push(pair(label.en + ' was steady: all ' + result.count + ' readings stayed within ±' + tolerance.en + ' of your average.',
+          label.zh + '表現穩定：' + result.count + ' 筆讀值均落在平均值 ±' + tolerance.zh + ' 以內。'));
+      }
+    }
+    if (strengths.length) return strengths.slice(0, 2);
+
+    const closest = landing.misses.reduce((best, shot) => !best
+      || Math.abs(shot.offline) < Math.abs(best.offline)
+      || (Math.abs(shot.offline) === Math.abs(best.offline) && shot.shot_no < best.shot_no)
+      ? shot : best, null);
+    if (closest) {
+      const offset = measurement(Math.abs(closest.offline), 'offline');
+      const side = sides(physical(closest.offline, hand));
+      return [pair('Shot ' + closest.shot_no + ' finished closest to the target line, ' + offset.en + ' ' + side.en
+        + ' and still outside the target zone. Use that shot as a starting point.',
+      '第 ' + closest.shot_no + ' 球最接近目標線，偏' + side.zh + ' ' + offset.zh
+        + '，仍在目標區外。可以用這球作為比較起點。')];
+    }
+
+    const baselineKey = strengthMetrics.find(key => Number.isFinite(consistency[key].mean))
+      ?? Object.keys(consistency).find(key => Number.isFinite(consistency[key].mean));
+    if (baselineKey) {
+      const result = consistency[baselineKey];
+      const value = measurement(result.mean, baselineKey);
+      const label = labels[baselineKey];
+      return [pair('You established a baseline: ' + label.en.toLowerCase() + ' averaged ' + value.en + ' across '
+        + result.count + (result.count === 1 ? ' reading.' : ' readings.') + ' Compare it with your next session.',
+      '你已建立比較基準：' + result.count + ' 筆' + label.zh + '的平均值為 ' + value.zh + '，下次練習可以對照。')];
+    }
+    return [pair('You have a starting session to compare with. Record carry and landing position next time to see what you can repeat.',
+      '這次已留下練習紀錄可供比較。下次記錄飛行距離和落點，就能看出哪些表現可以重現。')];
+  }
+
   const impactLabels = {
     ...labels,
     contact: pair('Centeredness of contact', '擊球點接近桿面中心的程度'),
@@ -512,6 +565,8 @@
       };
       const requested = [goalMatch, heightGoal].filter(goal => goal.target);
       const goals = requested.map(goalCopy);
+      const metGoals = requested.filter(goal => goal.status === 'match').map(goalCopy);
+      const strengths = describeStrengths(group.assessments, metGoals, hand);
       const shapeCounts = Object.entries(pattern.counts).sort(([a], [b]) => a < b ? -1 : 1)
         .map(([shape, count]) => pair(shape + ' ' + count, shapeName(shape, hand) + ' ' + count));
       const shapesLine = shapeCounts.length ? join(shapeCounts, ' · ', ' · ') : null;
@@ -535,8 +590,7 @@
       const clubCards = cards.filter(card => card.club === group.club);
       const isolated = group.observations.filter(item => item.characteristic === 'ISOLATED' && !selected.has(item.id));
       const lead = clubCards[0]?.title ?? (remarks.length ? remarks[0] : null);
-      return { club: group.club, landing, landingPassed: landingAccuracy.verdict === 'pass',
-        metGoals: requested.filter(goal => goal.status === 'match').map(goalCopy), flight: flightCopy[ballFlightConsistency.status], goals, shapesLine,
+      return { club: group.club, landing, strengths, flight: flightCopy[ballFlightConsistency.status], goals, shapesLine,
         shapeGoal: goalMatch.target ? goalCopy(goalMatch) : null,
         heightGoal: heightGoal.target ? goalCopy(heightGoal) : null,
         failed, summary: join([landing, failLine, lead ? pair(lead.en + (lead.en.endsWith('.') ? '' : '.'), lead.zh + (lead.zh.endsWith('。') ? '' : '。')) : null]
