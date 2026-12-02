@@ -342,7 +342,7 @@ test("Gemini can retry a rejected constrained request in JSON mode with full val
     calls++;
     if (config.responseJsonSchema) throw Object.assign(new Error("Schema rejected"), { status: 400 });
     assert.equal(config.responseMimeType, "application/json");
-    assert.match(config.systemInstruction, /Return only a JSON object following this schema/);
+    assert.match(config.systemInstruction, /Return only (a JSON object following this schema|JSON matching)/);
     const output = structuredClone(report);
     if (invalid) output.evidence[0].evidence[0].shot = 60;
     return successful(output);
@@ -351,5 +351,21 @@ test("Gemini can retry a rejected constrained request in JSON mode with full val
   assert.equal(calls, 2);
   invalid = true;
   await assert.rejects(analyzeSession(baseline, { client, model: "test-model" }), { code: "invalid_model_report" });
-  assert.equal(calls, 4);
+  assert.equal(calls, 5);
+});
+
+
+test("a rejected citation triggers one verified rewrite", async () => {
+  let calls = 0;
+  const client = { models: { generateContent: async ({ config }) => {
+    const output = structuredClone(report);
+    if (++calls === 1) output.evidence[0].evidence[0].shot = 60;
+    else {
+      assert.match(config.systemInstruction, /previous report failed verification/);
+      assert.equal(config.responseJsonSchema, undefined);
+    }
+    return successful(output);
+  } } };
+  assert.ok((await analyzeSession(baseline, { client, model: "test-model" })).evidence.length);
+  assert.equal(calls, 2);
 });

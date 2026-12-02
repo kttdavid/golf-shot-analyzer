@@ -94,11 +94,35 @@ export async function analyzeSession(input, { client, model, signal }) {
       throw providerError(retryError, "generation_without_constraint");
     }
   }
-  if (response.candidates?.[0]?.finishReason !== "STOP" || !response.text) {
-    throw new AnalysisError(502, "invalid_model_report");
+  const verify = candidate => {
+    if (candidate.candidates?.[0]?.finishReason !== "STOP" || !candidate.text) {
+      throw new AnalysisError(502, "invalid_model_report");
+    }
+    return validateReport(candidate.text, session);
+  };
+  try {
+    return verify(response);
+  } catch (error) {
+    console.warn("Gemini report verification failed", {
+      reason: error?.name === "ZodError" ? "schema" : error instanceof SyntaxError ? "json" : response.candidates?.[0]?.finishReason === "STOP" ? "grounding" : "incomplete",
+    });
+    if (signal?.aborted) throw error;
+  }
+  let corrected;
+  try {
+    corrected = await client.models.generateContent({
+      model, contents, config: {
+        ...config,
+        systemInstruction: coachingInstructions + "\nThe previous report failed verification. Write a shorter report from scratch. Keep all required keys. Use plain qualitative prose without digits, written-out numbers, shot numbers, or citation placeholders. Supply one evidence reference per statement using an actual group ID and an official result or a reading present in that shot. For a shot reference use {kind, group, shot, fields}. Omit irrelevant keys on each reference. Use an empty array for optional details or focuses when the evidence is unclear. Set next_session_goal to null if there is no supported goal. Return only JSON matching: "
+          + JSON.stringify(geminiSchema),
+      },
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw providerError(error, "verification_retry");
   }
   try {
-    return validateReport(response.text, session);
+    return verify(corrected);
   } catch {
     throw new AnalysisError(502, "invalid_model_report");
   }
