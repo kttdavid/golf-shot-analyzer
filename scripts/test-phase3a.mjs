@@ -12,7 +12,7 @@ export async function testPhase3a(vm, context) {
       if(legacy){knowledge(shots);const report=deterministicReport();before={summary:report.summary,priorities:report.priorities.map(item=>item.title)};}
       knowledge(shots,{outcomesOnly:true});
       const decision=phase3aDecision();
-      drawLegacyPhase3A(decision,duplicates);
+      drawPhase3A(decision,duplicates);
       return JSON.parse(JSON.stringify({imported,duplicates,decision,before,report:window.Phase3AReport.buildReport(decision,hand),
        rendered:{summary:$('sum').innerHTML,priorities:$('weak').innerHTML,assessments:$('bridge').innerHTML,checks:$('cons').innerHTML}}));
     };

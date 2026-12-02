@@ -486,10 +486,7 @@
       player: playerFocus(impactEvidence[item.id], item, hand),
       ...impactCopy(impactEvidence[item.id], hand),
     }));
-    return { cards, clubs: buildAssessments(decision, hand, cards, selected) };
-  }
-  function buildAssessments(decision, hand, cards = [], selected = new Set()) {
-    return decision.clubs.map(group => {
+    const clubs = decision.clubs.map(group => {
       const { landingAccuracy, goalMatch, heightGoal, pattern, ballFlightConsistency, consistency } = group.assessments;
       const landing = landingAccuracy.status === 'assessed'
         ? pair(landingAccuracy.onTarget + ' of ' + landingAccuracy.eligible + ' measured shots landed on target.',
@@ -545,6 +542,7 @@
         checks: Object.entries(consistency).map(([dimension, result]) => consistencyLine(dimension, result)),
         extra: [...patterns, ...remarks, ...(caveat ? [caveat] : [])], isolated: isolated.map(item => evidence(item, hand)) };
     });
+    return { cards, clubs };
   }
-  window.Phase3AReport = Object.freeze({ buildReport, buildAssessments });
+  window.Phase3AReport = Object.freeze({ buildReport });
 })();

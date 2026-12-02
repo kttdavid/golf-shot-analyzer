@@ -117,12 +117,3 @@ details.gl dt{font-weight:700;margin-top:12px}details.gl dd{margin:2px 0 0;color
 .outcome-priority h4{margin:16px 0 8px}
 .player-focus + .player-focus{margin-top:14px}
 .player-focus p{margin:4px 0;font-size:15px}
-
-.analysis-privacy{font-size:.875rem;margin-top:12px}
-.analysis-privacy a{color:var(--acc)}
-.analysis-loading{text-align:center;padding:36px 0;min-height:200px}
-.analysis-loading h2{margin:0 0 4px}
-@media (prefers-reduced-motion:reduce){.analysis-loading .mini{animation:none}}
-.analysis-citations{color:var(--mut);font-size:.9rem;margin:.4rem 0 .8rem;padding-left:1.35rem;overflow-wrap:anywhere}
-.analysis-interpretation{margin-top:1rem}
-.analysis-interpretation p{margin:.25rem 0}
