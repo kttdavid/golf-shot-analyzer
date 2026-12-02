@@ -861,7 +861,6 @@ const generatedPhase3a = vm.runInContext(`(input,settings)=>{
 }`,context);
 testGeneratedShots((csv, settings) => plain(analyzeGeneratedCsv(csv, settings)), undefined, generatedPhase3a);
 
-vm.runInContext(await readFile(new URL("./fixtures/legacy-phase3-renderer.js", import.meta.url), "utf8"), context);
 const { testPhase3a } = await import("./test-phase3a.mjs");
 await testPhase3a(vm, context);
 

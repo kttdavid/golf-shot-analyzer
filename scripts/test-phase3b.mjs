@@ -13,7 +13,7 @@ export function testPhase3b(vm, context) {
     if(JSON.stringify(decision)!==before)throw Error('Evidence mutated the Phase 3A decision');
     const legacy=window.Phase3AReport.buildReport(decision,hand);
     const report=window.Phase3AReport.buildReport(decision,hand,evidence);
-    drawLegacyPhase3A(decision);
+    drawPhase3A(decision);
     return JSON.parse(JSON.stringify({decision,evidence,legacy,report,html:$('weak').innerHTML}));
   }`, context);
   const csv = rows => {
