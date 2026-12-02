@@ -484,7 +484,7 @@
     const engine = window.PhysicsSwingGeometry;
     const scenarios = [];
     const record = (method, input, result, assumptions, dependencies) => {
-      scenarios.push({ method, inputs: input, status: result.status, assumptions,
+      scenarios.push({ method, inputs: input, status: result.status, assumptions, boundsMethod: 'SAMPLED_APPROXIMATION',
         dependencies: ancestry(shot.measurements, dependencies),
         solutions: result.solutions });
     };
@@ -517,8 +517,277 @@
     return {
       status: scenarios.length ? 'CONDITIONAL_REFERENCE_SCENARIOS' : 'REFERENCE_LIMITS_ONLY',
       references, scenarios, missingGeometry: [...geometry],
+      boundsMethod: scenarios.length ? 'SAMPLED_APPROXIMATION' : null,
       assumptions: ['Plane endpoints and midpoint, radius endpoints and low-point endpoints are samples. They are not extrema of the solution space or estimates of the shot.'],
     };
+  }
+
+  const lengthInches = { mm: 1 / 25.4, cm: 1 / 2.54, m: 1 / 0.0254, in: 1, ft: 12, yd: 36 };
+  const radiansToDegrees = value => value / RAD;
+  const orderedInterval = (a, b) => [Math.min(a, b), Math.max(a, b)];
+  const validRange = range => Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && range[0] <= range[1];
+
+  function intersect(first, second) {
+    const low = Math.max(first[0], second[0]), high = Math.min(first[1], second[1]);
+    if (low <= high) return [low, high];
+    return modelMatches(low, high) ? [high, high] : null;
+  }
+
+  function constrainValue(shot, field, assumed) {
+    const measured = shot.values[field] ?? null;
+    if (measured != null && assumed != null && !modelMatches(
+      field === 'swingDirection' ? wrap(measured - assumed) : measured,
+      field === 'swingDirection' ? 0 : assumed)) return { conflict: true };
+    const value = measured ?? assumed ?? null;
+    return { value: value != null && field === 'swingDirection' ? wrap(value) : value };
+  }
+
+  // In the forward branch, sin(direction - path) = hand * tan(attack) * cot(plane).
+  // The zero-attack case is the constant limit, including when a missing plane
+  // is allowed to approach (but never attain) zero.
+  function directionOffset(attack, plane, hand) {
+    if (attack === 0 || plane === 90) return 0;
+    const sine = hand * Math.tan(attack * RAD) / Math.tan(plane * RAD);
+    return radiansToDegrees(Math.asin(Math.max(-1, Math.min(1, sine))));
+  }
+
+  function geometryDependencyConflict(shot, fields, solved) {
+    const source = ancestry(shot.measurements, fields);
+    if (source.cyclic) return true;
+    // Disallow a reading that was itself calculated from the model variable
+    // it is constraining, even when the dependence is indirect.
+    return fields.some(field => shot.readings[field]?.dependencies.fields
+      .some(dependency => dependency !== field && solved.includes(dependency)));
+  }
+
+  function planarRow(shot, fixed = {}, useReferences = true) {
+    const { attackAngle, clubPath } = shot.values;
+    const hand = shot.handedness === 'right' ? 1 : shot.handedness === 'left' ? -1 : null;
+    const direction = constrainValue(shot, 'swingDirection', fixed.swingDirection);
+    const measuredPlane = constrainValue(shot, 'swingPlane', fixed.swingPlane);
+    const inputs = ['attackAngle', 'clubPath', 'swingDirection', 'swingPlane'].filter(field => shot.values[field] != null);
+    const base = { shot, attackAngle, clubPath: clubPath ?? null, direction: direction.value, hand,
+      dependencies: ancestry(shot.measurements, inputs) };
+    if (direction.conflict || measuredPlane.conflict) return { ...base, status: 'MEASUREMENTS_CONFLICT_WITH_HELD_VALUE' };
+    if (hand == null || clubPath == null && direction.value == null) {
+      return { ...base, status: 'INSUFFICIENT_DATA' };
+    }
+    const solved = ['attackAngle', 'swingDirection', 'swingPlane'].filter(field => shot.values[field] == null);
+    if (geometryDependencyConflict(shot, inputs, solved)) return { ...base, status: 'DEPENDENT_INPUTS' };
+    if (attackAngle == null) {
+      const inverse = window.PhysicsSwingGeometry.fromClubPath({ handedness: shot.handedness,
+        clubPath, swingDirection: direction.value, swingPlane: measuredPlane.value });
+      if (inverse.status !== 'OK') return { ...base, status: inverse.status };
+      const inferred = inverse.solutions[0];
+      if (inferred.clubPath == null) return { ...base, status: 'VERTICAL_TANGENT_PATH_UNDEFINED' };
+      return { ...base, attackAngle: inferred.attackAngle, conditionalAttackAngle: inferred.attackAngle,
+        plane: [measuredPlane.value, measuredPlane.value], referencePlaneApplied: false, status: 'FEASIBLE' };
+    }
+    if (Math.abs(attackAngle) === 90) return { ...base, status: 'VERTICAL_TANGENT_PATH_UNDEFINED' };
+    if (measuredPlane.value != null && (measuredPlane.value <= 0 || measuredPlane.value > 90)) {
+      return { ...base, status: 'NO_FEASIBLE_SOLUTION' };
+    }
+
+    let referencePlane = useReferences && measuredPlane.value == null ? shot.approvedReferences?.plane : null;
+    // Independently available direction and path can identify a plane outside
+    // the reference band. Use the band to constrain missing data only.
+    if (shot.values.swingDirection != null && clubPath != null && attackAngle !== 0) referencePlane = null;
+    const prior = measuredPlane.value == null ? referencePlane ?? [0, 90] : [measuredPlane.value, measuredPlane.value];
+    let plane = intersect(prior, [Math.abs(attackAngle), 90]);
+    if (plane && direction.value != null && clubPath != null) {
+      const inferred = window.PhysicsSwingGeometry.inferSwingPlane({ handedness: shot.handedness,
+        attackAngle, clubPath, swingDirection: direction.value });
+      if (inferred.status === 'OK') {
+        const value = inferred.solutions[0].swingPlane;
+        plane = intersect(plane, [value, value]);
+      } else if (inferred.status !== 'UNDERDETERMINED') plane = null;
+    }
+    return { ...base, plane, status: !plane || plane[1] <= 0 ? 'NO_FEASIBLE_SOLUTION' : 'FEASIBLE',
+      referencePlaneApplied: referencePlane != null };
+  }
+
+  function planarProjection(row, plane) {
+    const deltas = plane.map(value => directionOffset(row.attackAngle, value, row.hand));
+    return {
+      shotId: row.shot.id, swingPlane: plane, lowerPlaneEndpointIncluded: plane[0] > 0,
+      swingDirection: row.direction == null ? orderedInterval(row.clubPath + deltas[0], row.clubPath + deltas[1])
+        : [row.direction, row.direction],
+      clubPath: row.clubPath == null ? orderedInterval(row.direction - deltas[0], row.direction - deltas[1])
+        : [row.clubPath, row.clubPath],
+      conditionalAttackAngle: row.conditionalAttackAngle ?? null,
+      referencePlaneApplied: row.referencePlaneApplied,
+      dependencies: row.dependencies,
+    };
+  }
+
+  // Preserve branch continuity for projections; only shared yaw intersections
+  // are split at the physical ±180° seam.
+  function yawSegments([low, high]) {
+    if (high - low >= 360) return [[-180, 180]];
+    const start = wrap(low);
+    const end = start + (high - low);
+    return end < 180 ? [[start, end]] : [[-180, end - 360], [start, 180]];
+  }
+
+  function planarGroup(rows, held, requested) {
+    if (held === 'swingPlane') {
+      const interval = rows.reduce((current, row) => current && intersect(current, row.plane), requested ?? [0, 90]);
+      if (!interval || interval[1] <= 0) return [];
+      const projections = rows.map(row => planarProjection(row, interval));
+      const reference = rows[0];
+      const variation = rows.slice(1).flatMap(row => {
+        if (row.clubPath == null || reference.clubPath == null) return [];
+        // d(β)=p+asin(h tan(a) cot(β)). The derivative in cot(β) is
+        // ordered by signed tan(a); two shots on one hand have monotone difference.
+        const delta = beta => row.clubPath - reference.clubPath
+          + directionOffset(row.attackAngle, beta, row.hand) - directionOffset(reference.attackAngle, beta, reference.hand);
+        return [{ shotId: row.shot.id, referenceId: reference.shot.id, field: 'swingDirection',
+          interval: orderedInterval(delta(interval[0]), delta(interval[1])),
+          convention: 'unwrapped_headings_about_measured_paths' }];
+      });
+      return [{ heldInterval: interval, lowerHeldEndpointIncluded: interval[0] > 0, projections, variation }];
+    }
+
+    const root = requested ? yawSegments(requested) : [[-180, 180]];
+    const intervals = rows.reduce((current, row) => current.flatMap(interval =>
+      yawSegments(planarProjection(row, row.plane).swingDirection)
+        .map(other => intersect(interval, other)).filter(Boolean)), root);
+    return intervals.map(interval => ({
+      heldInterval: interval,
+      projections: rows.map(row => {
+        // The yaw intersection has already enforced side and the forward
+        // branch. The inverse is monotone on each remaining branch segment.
+        const plane = row.clubPath == null || row.attackAngle === 0 ? row.plane
+          : orderedInterval(...interval.map(direction => radiansToDegrees(Math.atan2(
+            Math.abs(Math.tan(row.attackAngle * RAD)), Math.abs(Math.sin(wrap(direction - row.clubPath) * RAD))))));
+        return { ...planarProjection({ ...row, direction: row.direction ?? interval[0] }, plane),
+          swingDirection: interval };
+      }),
+    }));
+  }
+
+  function inches(shot, field) {
+    const value = shot.values[field], scale = lengthInches[shot.readings[field]?.reported.unit];
+    return value == null || !Number.isFinite(scale) ? null : number(value * scale);
+  }
+
+  function scaledInterval(interval, scale) {
+    return scale === 0 ? [0, 0] : orderedInterval(interval[0] * scale, interval[1] * scale);
+  }
+
+  function circularRow(tangent, fixed, useReferences, held) {
+    const { shot, plane } = tangent;
+    if (plane[0] !== plane[1]) return { ...tangent, status: 'CIRCULAR_BOUNDS_REQUIRE_FIXED_PLANE' };
+    const projection = planarProjection(tangent, plane);
+    const inputs = ['attackAngle', 'clubPath', 'swingDirection', 'swingPlane', 'swingRadius', 'lowPointDistance']
+      .filter(field => shot.values[field] != null);
+    const solved = ['swingRadius', 'lowPointDistance'].filter(field => shot.values[field] == null);
+    const row = { ...tangent, dependencies: ancestry(shot.measurements, inputs) };
+    if (geometryDependencyConflict(shot, inputs, solved)) return { ...row, status: 'DEPENDENT_INPUTS' };
+    const arc = window.PhysicsSwingGeometry.fromAttackAngle({ handedness: shot.handedness,
+      swingDirection: projection.swingDirection[0], swingPlane: row.plane[0], attackAngle: row.attackAngle,
+      swingRadius: 1, lengthUnit: 'in' });
+    if (arc.status !== 'OK') return { ...row, status: 'NO_FEASIBLE_SOLUTION' };
+
+    const coefficient = arc.solutions[0].lowPointDistance;
+    const measuredRadius = inches(shot, 'swingRadius'), measuredLow = inches(shot, 'lowPointDistance');
+    const radius = measuredRadius ?? fixed.swingRadius ?? null, low = measuredLow ?? fixed.lowPointDistance ?? null;
+    if (radius != null && radius <= 0
+      || measuredRadius != null && fixed.swingRadius != null && !modelMatches(measuredRadius, fixed.swingRadius)
+      || measuredLow != null && fixed.lowPointDistance != null && !modelMatches(measuredLow, fixed.lowPointDistance)) {
+      return { ...row, status: 'MEASUREMENTS_CONFLICT_WITH_HELD_VALUE' };
+    }
+    const references = useReferences ? shot.approvedReferences : null;
+    // Reference intervals bound an assumed parameter. A known or solved value
+    // can sit outside a reference range without altering that range.
+    let radiusDomain = radius == null ? null : [radius, radius];
+    if (low != null && coefficient !== 0) {
+      const required = low / coefficient;
+      if (!Number.isFinite(required) || required <= 0) return { ...row, status: 'NO_FEASIBLE_SOLUTION' };
+      radiusDomain = intersect(radiusDomain ?? [0, Infinity], [required, required]);
+      if (!radiusDomain) return { ...row, status: 'NO_FEASIBLE_SOLUTION' };
+    }
+    if (coefficient === 0 && low != null && low !== 0) return { ...row, status: 'NO_FEASIBLE_SOLUTION' };
+    const referenceRadiusApplied = radiusDomain == null && references?.radius != null;
+    if (radiusDomain == null) radiusDomain = references?.radius ?? [0, Infinity];
+    const interval = held === 'swingRadius' ? radiusDomain
+      : scaledInterval(radiusDomain, coefficient);
+    return { ...row, status: 'FEASIBLE', interval, radiusDomain, coefficient, referenceRadiusApplied };
+  }
+
+  function circularGroup(rows, held, requested, fixed, useReferences) {
+    const prepared = rows.map(row => circularRow(row, fixed, useReferences, held));
+    const failure = prepared.find(row => row.status !== 'FEASIBLE');
+    if (failure) return { status: failure.status, solutions: [], rows: prepared };
+    const physical = held === 'swingRadius' ? [0, Infinity] : [-Infinity, Infinity];
+    const bound = requested ? intersect(requested, physical) : physical;
+    const interval = prepared.reduce((current, row) => current && intersect(current, row.interval), bound);
+    const zeroAllowed = held === 'lowPointDistance' && prepared.every(row => row.coefficient === 0);
+    if (!interval || !zeroAllowed && interval[0] === 0 && interval[1] === 0) {
+      return { status: 'NO_FEASIBLE_SOLUTION', solutions: [], rows: prepared };
+    }
+    const serializable = values => values.map(number);
+    const endpointIncluded = value => Number.isFinite(value) && (value !== 0 || zeroAllowed);
+    const projections = prepared.map(row => {
+      const { coefficient } = row;
+      return { shotId: row.shot.id, dependencies: row.dependencies, lowPointPerInchOfRadius: coefficient,
+        conditionalAttackAngle: row.conditionalAttackAngle ?? null,
+        referenceRadiusApplied: row.referenceRadiusApplied,
+        swingRadius: serializable(held === 'swingRadius' ? interval : coefficient === 0 ? row.radiusDomain
+          : scaledInterval(interval, 1 / coefficient)),
+        lowPointDistance: serializable(held === 'lowPointDistance' ? interval : scaledInterval(interval, coefficient)),
+      };
+    });
+    const reference = prepared[0];
+    const varying = held === 'swingRadius' ? 'lowPointDistance' : 'swingRadius';
+    const slope = row => held === 'swingRadius' ? row.coefficient : row.coefficient === 0 ? null : 1 / row.coefficient;
+    const variation = prepared.slice(1).flatMap(row => {
+      const before = slope(reference), after = slope(row);
+      return before == null || after == null ? [] : [{ shotId: row.shot.id, referenceId: reference.shot.id,
+        field: varying, interval: serializable(scaledInterval(interval, after - before)) }];
+    });
+    return { status: 'FEASIBLE', rows: prepared, solutions: [{ heldInterval: serializable(interval),
+      lowerHeldEndpointIncluded: endpointIncluded(interval[0]), upperHeldEndpointIncluded: endpointIncluded(interval[1]),
+      projections, variation }] };
+  }
+
+  function constrainedGeometry(spec, shots, minimum = 2) {
+    const shotIds = unique(spec.shotIds ?? []);
+    const held = spec.hold;
+    const { fixed = {}, range, value, useClubReferences = true } = spec;
+    const angular = held === 'swingPlane' || held === 'swingDirection';
+    const requested = value == null ? range : [value, value];
+    const summary = { id: spec.id, held, shotIds, fixed, scope: angular ? 'PLANAR_TANGENT_ONLY' : 'FIXED_TANGENT_CIRCULAR_ARC',
+      boundsMethod: angular ? 'EXACT_MONOTONE_PLANAR_PROJECTION' : 'EXACT_LINEAR_PROJECTION_UNDER_CIRCULAR_MODEL',
+      classification: 'CONDITIONAL_MODEL_ONLY', provenance: 'derived_by_app', unit: angular ? 'deg' : 'in',
+      assumptions: ['Held parameters are common across the selected shots. Measurements remain unchanged.',
+        angular ? 'Angles alone constrain the tangent. Swing radius and Low Point Distance are outside this calculation.'
+          : 'Each shot has a fixed tangent plane and phase. Low Point Distance is the signed target-axis projection of a circular arc.'],
+    };
+    const finish = (status, solutions = [], rows = []) => ({ ...summary, status, solutions,
+      inputs: rows.map(({ shot, status, dependencies }) => ({ shotId: shot.id, status, dependencies })) });
+    const fixedFields = angular ? ['swingPlane', 'swingDirection'] : geometry;
+    if (!geometry.includes(held) || !fixed || typeof fixed !== 'object' || Array.isArray(fixed)
+      || value != null && range != null || requested != null && !validRange(requested)
+      || held === 'swingDirection' && requested && requested[1] - requested[0] > 360
+      || Object.keys(fixed).some(field => !fixedFields.includes(field) || !Number.isFinite(fixed[field]))) return finish('INVALID_CONSTRAINT');
+    const group = shotIds.map(id => shots.get(id));
+    if (group.length < minimum || group.some(shot => !shot)) return finish('INSUFFICIENT_DATA');
+    if (unique(group.map(shot => shot.handedness)).length > 1
+      || unique(group.map(shot => shot.clubId).filter(Boolean)).length > 1
+      || unique(group.map(shot => shot.club?.trim().toLowerCase()).filter(Boolean)).length > 1) return finish('MIXED_SHOT_CONTEXT');
+
+    const rows = group.map(shot => planarRow(shot, { ...fixed, ...(value != null && angular ? { [held]: value } : {}) }, useClubReferences));
+    const failure = rows.find(row => row.status !== 'FEASIBLE');
+    if (failure) return finish(failure.status, [], rows);
+    const bound = fixed[held] != null ? intersect(requested ?? [fixed[held], fixed[held]], [fixed[held], fixed[held]]) : requested;
+    if (fixed[held] != null && !bound) return finish('NO_FEASIBLE_SOLUTION', [], rows);
+    if (angular) {
+      const solutions = planarGroup(rows, held, bound);
+      return finish(solutions.length ? 'FEASIBLE' : 'NO_FEASIBLE_SOLUTION', solutions, rows);
+    }
+    const circular = circularGroup(rows, held, bound, fixed, useClubReferences);
+    return finish(circular.status, circular.solutions, circular.rows);
   }
 
   function benchmarkCheck(shot, factor) {
@@ -611,9 +880,13 @@
     let direction = null;
     if (channel === problem.metric || problem.metric === 'offline' && ['launchDirection', 'spinAxis'].includes(channel)) {
       direction = Math.sign(delta);
-    } else if (['carry', 'apex'].includes(problem.metric)) {
+    } else if (problem.metric === 'apex') {
       if (component) direction = Math.sign(component.verticalDelta);
       else if (channel === 'ballSpeed') direction = Math.sign(delta);
+    } else if (problem.metric === 'carry' && channel === 'ballSpeed') {
+      direction = Math.sign(delta);
+    } else if (problem.metric === 'carry' && channel === 'launchAngle') {
+      return { status: 'LAUNCH_CHANGE_CARRY_EFFECT_UNRESOLVED', delta, component, involved };
     }
     if (direction == null && allowBridge && ['clubPath', 'attackAngle'].includes(channel)) {
       const links = mechanisms.filter(mechanism => mechanism.factors.includes(channel) && ballChannels.includes(mechanism.channel));
@@ -659,19 +932,23 @@
       const factorIndependent = mechanism.id === 'flight_transport' || modelInputs.length > 0
         && [shot, reference].every(item => independent(item, supportingFields, modelInputs)
           && independent(item, modelInputs, supportingFields));
+      const localLaunch = pattern.status === 'LAUNCH_CHANGE_CARRY_EFFECT_UNRESOLVED' && mechanism.id !== 'flight_transport';
       let status = pattern.status;
-      if (pattern.status === 'CHANNEL_CHANGE_ALIGNS') {
+      if (pattern.status === 'CHANNEL_CHANGE_ALIGNS' || localLaunch) {
         if (!channelIndependent) status = 'DESCRIPTIVE_ONLY';
         else if (changed == null) status = 'RELEVANT_CHANNEL_FACTOR_UNMEASURED';
         else if (changed === 0) status = 'FACTOR_UNCHANGED';
         else if (mechanism.id === 'flight_transport') status = 'DATA_SUPPORTED_RELEVANCE';
         else if (!prediction) status = 'FACTOR_CHANGE_DIRECTION_UNRESOLVED';
         else if (!factorIndependent) status = 'DESCRIPTIVE_ONLY';
-        else status = sameDirection(prediction.sign, pattern.delta) ? 'DATA_SUPPORTED_RELEVANCE' : 'FACTOR_CHANGE_OPPOSES';
+        else if (!sameDirection(prediction.sign, pattern.delta)) status = 'FACTOR_CHANGE_OPPOSES';
+        else status = localLaunch ? 'LOCAL_LAUNCH_RESPONSE_RELEVANCE' : 'DATA_SUPPORTED_RELEVANCE';
       }
       return {
         shotId: shot.id, referenceId: reference.id, source, status, channel, outcomeDelta: observed,
         channelDelta: pattern.delta, factorDelta: changed, sensitivity: pattern.component ?? null, bridges: pattern.bridges ?? [],
+        scope: localLaunch ? 'LOCAL_LAUNCH_RESPONSE_ONLY'
+          : pattern.status === 'LAUNCH_CHANGE_CARRY_EFFECT_UNRESOLVED' ? 'LAUNCH_VECTOR_ONLY' : 'CONDITIONAL_OUTCOME_RELEVANCE',
         predictedResponseDelta: prediction?.predictedDelta ?? null,
         dependencies: {
           affected: ancestry(shot.measurements, [...fields, ...centerDependencies(mechanism, shot)]),
@@ -712,7 +989,10 @@
           const heading = mechanism.id === 'start_envelope' ? headingConstraint(shot, factor) : null;
           return [heading, benchmarkCheck(shot, factor), ...shot.inverses.filter(inverse => inverse.factor === factor),
             geometry.includes(factor) && shot.geometryScenarios ? { shotId: shot.id, status: shot.geometryScenarios.status,
-              model: 'approved_geometry_reference_scenarios', source: 'observations.geometryScenarios' } : null].filter(Boolean);
+              model: 'approved_geometry_reference_scenarios', source: 'observations.geometryScenarios' } : null,
+            ['swingPlane', 'swingDirection'].includes(factor) && shot.values[factor] == null && shot.geometryBounds.status === 'FEASIBLE'
+              ? { shotId: shot.id, status: shot.geometryBounds.status, model: 'planar_tangent_bounds',
+                source: 'observations.geometryBounds' } : null].filter(Boolean);
         });
         const relevance = relevanceFor(mechanism, factor, problem, refs, constraints);
         candidate.mechanisms.push({ id: mechanism.id, response: mechanism.channel, assumptions: mechanism.assumptions, checks, relevance });
@@ -754,6 +1034,7 @@
       shot.inverses = [...swingInverses(shot), dPlaneInverse(shot)].filter(Boolean);
       shot.approvedReferences = approvedReferences(shot);
       shot.geometryScenarios = geometryScenarios(shot, shot.approvedReferences);
+      shot.geometryBounds = constrainedGeometry({ hold: 'swingPlane', shotIds: [shot.id] }, shots, 1);
     }
     const pairs = [...(input?.comparisons ?? [])].sort((a, b) =>
       compareText(a.shotId, b.shotId) || compareText(a.referenceId, b.referenceId)
@@ -786,8 +1067,11 @@
         inverses: shot.inverses,
         approvedReferences: shot.approvedReferences,
         geometryScenarios: shot.geometryScenarios,
+        geometryBounds: shot.geometryBounds,
       })),
       outcomes,
+      geometryConstraints: [...(input?.geometryConstraints ?? [])].sort((a, b) => compareText(a.id, b.id))
+        .map(spec => constrainedGeometry(spec, shots)),
       duplicateShotIds: unique([...ids].filter(([, count]) => count > 1).map(([id]) => id)),
     };
   }

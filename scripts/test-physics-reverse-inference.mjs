@@ -247,11 +247,12 @@ test("Equal short carry distinguishes lower launch from lower ball speed using s
   });
   const lowLaunch = solve({ launchAngle: degrees(8), dynamicLoft: degrees(11) });
   const lowSpeed = solve({ ballSpeed: reading(120, "mph") });
-  for (const [result, changed, unchanged] of [
-    [lowLaunch, "launchAngle", "ballSpeed"], [lowSpeed, "ballSpeed", "launchAngle"],
+  for (const [result, changed, unchanged, status] of [
+    [lowLaunch, "launchAngle", "ballSpeed", "LAUNCH_CHANGE_CARRY_EFFECT_UNRESOLVED"],
+    [lowSpeed, "ballSpeed", "launchAngle", "DATA_SUPPORTED_RELEVANCE"],
   ]) {
     const observed = relevance(result, changed, "flight_transport").observations[0];
-    assert.equal(observed.status, "DATA_SUPPORTED_RELEVANCE");
+    assert.equal(observed.status, status);
     assert.equal(observed.source, "SESSION_OUTCOME_REFERENCE");
     assert.equal(observed.outcomeDelta, -25);
     assert.equal(observed.sensitivity.unit, "mph");
@@ -262,7 +263,9 @@ test("Equal short carry distinguishes lower launch from lower ball speed using s
   }
   approx(relevance(lowLaunch, "launchAngle", "flight_transport").observations[0].sensitivity.verticalDelta,
     140 * (Math.sin(8 * Math.PI / 180) - Math.sin(14 * Math.PI / 180)));
-  assert.equal(relevance(lowLaunch, "dynamicLoft", "vertical_launch").observations[0].status, "DATA_SUPPORTED_RELEVANCE");
+  const loftResponse = relevance(lowLaunch, "dynamicLoft", "vertical_launch").observations[0];
+  assert.equal(loftResponse.status, "LOCAL_LAUNCH_RESPONSE_RELEVANCE");
+  assert.equal(loftResponse.scope, "LOCAL_LAUNCH_RESPONSE_ONLY");
   assert.equal(relevance(lowSpeed, "dynamicLoft", "vertical_launch").observations[0].status, "CHANNEL_UNCHANGED");
   assert.equal(relevance(lowSpeed, "clubSpeed", "speed_transfer").observations[0].status, "RELEVANT_CHANNEL_FACTOR_UNMEASURED");
 });
@@ -276,7 +279,7 @@ test("Mixed strike conditions and session patterns retain competing measured cha
     problems: [{ ...problem("carry"), shotIds: ["both", "angle"], referenceShotIds: ["reference"] }],
   };
   const result = analyze(args);
-  assert.equal(candidate(result, "launchAngle").relevance.counts.DATA_SUPPORTED_RELEVANCE, 2);
+  assert.equal(candidate(result, "launchAngle").relevance.counts.LAUNCH_CHANGE_CARRY_EFFECT_UNRESOLVED, 2);
   assert.equal(candidate(result, "ballSpeed").relevance.counts.DATA_SUPPORTED_RELEVANCE, 1);
   assert.equal(candidate(result, "ballSpeed").relevance.counts.CHANNEL_UNCHANGED, 1);
   assert.equal(result.outcomes[0].primaryFactor, null);
@@ -294,8 +297,10 @@ test("Entirely missing geometry uses approved club ranges without filling in mea
   assert.equal(JSON.stringify(geometry.references.plane), "[55,63]");
   assert.equal(JSON.stringify(geometry.references.radius), "[38,40.5]");
   assert.equal(geometry.scenarios.length, 6);
+  assert.equal(geometry.boundsMethod, "SAMPLED_APPROXIMATION");
   assert.equal(new Set(geometry.scenarios.map(s => s.solutions[0].swingDirection)).size, 3);
   for (const scenario of geometry.scenarios) {
+    assert.equal(scenario.boundsMethod, "SAMPLED_APPROXIMATION");
     approx(scenario.solutions[0].attackAngle, -4);
     approx(scenario.solutions[0].clubPath, 1);
     assert.ok(scenario.dependencies.fields.includes("attackAngle"));
@@ -341,4 +346,190 @@ test("A circular outcome estimate cannot establish data-supported relevance", ()
   assert.equal(evidence.status, "DESCRIPTIVE_ONLY");
   assert.ok(evidence.dependencies.affected.fields.includes("ballSpeed"));
   assert.equal(candidate(result, "ballSpeed").level, P);
+});
+
+const rad = Math.PI / 180;
+const yawOffset = (angle, plane) => Math.asin(Math.tan(angle * rad) / Math.tan(plane * rad)) / rad;
+const intervalMatches = (actual, expected) => {
+  assert.equal(actual.length, expected.length);
+  expected.forEach((value, index) => approx(actual[index], value));
+};
+const iron = (id, measurements, options = {}) => shot(id, measurements, {
+  club: "7 Iron", clubId: "iron-7", clubFamily: "iron", ...options,
+});
+const geometryResult = (shots, spec) => analyze({ shots, geometryConstraints: [spec] }).geometryConstraints[0];
+
+test("A common unmeasured Swing Plane gives exact continuous direction and variation bounds", () => {
+  const first = iron("a", { attackAngle: attack(-4), clubPath: path(1) });
+  const second = iron("b", { attackAngle: attack(-6), clubPath: path(2) });
+  const spec = { id: "common-plane", hold: "swingPlane", shotIds: ["b", "a"] };
+  const result = geometryResult([second, first], spec);
+  assert.deepEqual(result, geometryResult([first, second], { ...spec, shotIds: ["a", "b"] }));
+  assert.equal(result.status, "FEASIBLE");
+  assert.equal(result.classification, "CONDITIONAL_MODEL_ONLY");
+  assert.equal(result.boundsMethod, "EXACT_MONOTONE_PLANAR_PROJECTION");
+  const { heldInterval, projections, variation } = result.solutions[0];
+  intervalMatches(heldInterval, [55, 63]);
+  intervalMatches(projections[0].swingDirection, [1 + yawOffset(-4, 55), 1 + yawOffset(-4, 63)]);
+  intervalMatches(projections[1].swingDirection, [2 + yawOffset(-6, 55), 2 + yawOffset(-6, 63)]);
+  const delta = plane => 1 + yawOffset(-6, plane) - yawOffset(-4, plane);
+  intervalMatches(variation[0].interval, [delta(55), delta(63)]);
+  assert.ok(delta(57.37) > variation[0].interval[0] && delta(57.37) < variation[0].interval[1]);
+  assert.ok(projections.every(projection => projection.referencePlaneApplied));
+  assert.ok(projections.every(projection => projection.dependencies.fields.includes("attackAngle")));
+
+  const mirror = [first, second].map(item => ({ ...item, handedness: "left", frame: "app_normalized" }));
+  const mirrored = geometryResult(mirror, spec).solutions[0];
+  intervalMatches(mirrored.heldInterval, heldInterval);
+  intervalMatches(mirrored.projections[0].swingDirection, [...projections[0].swingDirection].reverse().map(n => -n));
+  intervalMatches(mirrored.variation[0].interval, [...variation[0].interval].reverse().map(n => -n));
+});
+
+test("Partial geometry pins a shared value and can solve missing Club Path", () => {
+  const first = iron("a", { attackAngle: attack(-4), clubPath: path(1), swingPlane: degrees(60) });
+  const second = iron("b", { attackAngle: attack(-6), swingDirection: degrees(2) });
+  const spec = { hold: "swingPlane", shotIds: ["a", "b"] };
+  const result = analyze({ shots: [first, second], geometryConstraints: [spec] });
+  const group = result.geometryConstraints[0].solutions[0];
+  intervalMatches(group.heldInterval, [60, 60]);
+  intervalMatches(group.projections[1].clubPath, [2 - yawOffset(-6, 60), 2 - yawOffset(-6, 60)]);
+  assert.equal(result.observations[1].readings.clubPath, undefined);
+  assert.equal(result.observations[1].geometryScenarios, null);
+  assert.equal(result.observations[1].geometryBounds.status, "FEASIBLE");
+  assert.equal(geometryResult([first, second], { ...spec, value: 58 }).status, "MEASUREMENTS_CONFLICT_WITH_HELD_VALUE");
+
+  const anchored = iron("anchor", {
+    attackAngle: attack(-4), clubPath: path(1), swingDirection: degrees(1 + yawOffset(-4, 50)),
+  });
+  const single = analyze({ shots: [anchored] }).observations[0].geometryBounds.solutions[0];
+  intervalMatches(single.heldInterval, [50, 50]);
+  assert.equal(single.projections[0].referencePlaneApplied, false);
+
+  const missingAttack = iron("b", { clubPath: path(2 - yawOffset(-6, 60)), swingDirection: degrees(2) });
+  const withAssumption = analyze({ shots: [first, missingAttack], geometryConstraints: [{ ...spec, value: 60 }] });
+  const projected = withAssumption.geometryConstraints[0].solutions[0].projections[1];
+  approx(projected.conditionalAttackAngle, -6);
+  assert.equal(withAssumption.observations[1].readings.attackAngle, undefined);
+  assert.deepEqual(Array.from(projected.dependencies.fields), ["clubPath", "swingDirection"]);
+});
+
+test("A competing common Swing Direction yields different feasible plane ranges, including the yaw seam", () => {
+  const baseline = 5;
+  const a = iron("a", { attackAngle: attack(-4), clubPath: path(baseline - yawOffset(-4, 58)) });
+  const b = iron("b", { attackAngle: attack(-6), clubPath: path(baseline - yawOffset(-6, 61)) });
+  const shotIds = ["a", "b"];
+  const result = analyze({ shots: [a, b], geometryConstraints: [
+    { id: "direction", hold: "swingDirection", shotIds, range: [4.95, 5.05] },
+    { id: "plane", hold: "swingPlane", shotIds },
+  ] });
+  const [direction, plane] = result.geometryConstraints;
+  assert.equal(direction.status, "FEASIBLE");
+  assert.equal(plane.status, "FEASIBLE");
+  intervalMatches(direction.solutions[0].heldInterval, [4.95, 5.05]);
+  const independentPlane = (attack, path, dir) =>
+    Math.atan(Math.abs(Math.tan(attack * rad) / Math.sin((dir - path) * rad))) / rad;
+  for (const [index, current, nominal] of [[0, a, 58], [1, b, 61]]) {
+    const { attackAngle, clubPath } = current.measurements;
+    const range = direction.solutions[0].projections[index].swingPlane;
+    intervalMatches(range, [4.95, 5.05].map(dir => independentPlane(attackAngle.value, clubPath.value, dir)));
+    assert.ok(range[0] < nominal && nominal < range[1]);
+  }
+  const pinned = geometryResult([a, b], { hold: "swingDirection", shotIds, value: 5 });
+  intervalMatches(pinned.solutions[0].projections[0].swingPlane, [58, 58]);
+  intervalMatches(pinned.solutions[0].projections[1].swingPlane, [61, 61]);
+
+  const seam = [179, -179].map((value, index) => iron(String(index), {
+    attackAngle: attack(index ? -4 : 4), clubPath: path(value),
+  }));
+  const crosses = geometryResult(seam, {
+    hold: "swingDirection", shotIds: ["0", "1"], range: [179, 181], useClubReferences: false,
+  });
+  assert.equal(crosses.status, "FEASIBLE");
+  assert.equal(crosses.solutions.length, 2);
+  intervalMatches(crosses.solutions[0].heldInterval, [-180, -179]);
+  intervalMatches(crosses.solutions[1].heldInterval, [179, 180]);
+});
+
+const lowPoint = (value, unit = "in", extra = {}) => reading(value, unit, {
+  convention: "target_forward_projection_positive_after_impact", ...extra,
+});
+const arcShot = (id, phase, measurements = {}) => {
+  // Independent unit-circle construction on a 60° plane at zero yaw.
+  const tangent = [-Math.cos(60 * rad) * Math.sin(phase * rad), Math.cos(phase * rad), Math.sin(60 * rad) * Math.sin(phase * rad)];
+  return iron(id, {
+    attackAngle: attack(Math.asin(tangent[2]) / rad),
+    clubPath: path(Math.atan2(tangent[0], tangent[1]) / rad),
+    ...measurements,
+  });
+};
+
+test("A fixed tangent supports exact shared radius and low-point intervals in signed units", () => {
+  const a = arcShot("a", -30, { lowPointDistance: lowPoint(50.8, "cm") });
+  const b = arcShot("b", 30);
+  const spec = { hold: "swingRadius", shotIds: ["a", "b"], fixed: { swingPlane: 60 } };
+  const measured = geometryResult([a, b], spec);
+  assert.equal(measured.status, "FEASIBLE");
+  assert.equal(measured.boundsMethod, "EXACT_LINEAR_PROJECTION_UNDER_CIRCULAR_MODEL");
+  intervalMatches(measured.solutions[0].heldInterval, [40, 40]);
+  intervalMatches(measured.solutions[0].projections[1].lowPointDistance, [-20, -20]);
+  assert.ok(measured.solutions[0].projections[0].dependencies.fields.includes("lowPointDistance"));
+
+  const bothMissing = geometryResult([arcShot("a", -30), b], { ...spec, range: [38, 42], useClubReferences: false });
+  const solved = bothMissing.solutions[0];
+  intervalMatches(solved.heldInterval, [38, 42]);
+  intervalMatches(solved.projections[0].lowPointDistance, [19, 21]);
+  intervalMatches(solved.projections[1].lowPointDistance, [-21, -19]);
+  intervalMatches(solved.variation[0].interval, [-42, -38]);
+  const sharedLow = { ...spec, hold: "lowPointDistance", useClubReferences: false };
+  const alternate = geometryResult([arcShot("a", -30), arcShot("b", -45)], { ...sharedLow, range: [18, 21] });
+  const radii = alternate.solutions[0].projections;
+  intervalMatches(radii[0].swingRadius, [36, 42]);
+  intervalMatches(radii[1].swingRadius, [18 / Math.SQRT1_2, 21 / Math.SQRT1_2]);
+  assert.equal(geometryResult([arcShot("a", -30), b], sharedLow).status, "NO_FEASIBLE_SOLUTION");
+  assert.equal(geometryResult([a, b], { ...spec, fixed: {}, useClubReferences: false }).status, "CIRCULAR_BOUNDS_REQUIRE_FIXED_PLANE");
+
+  const open = geometryResult([arcShot("a", -30), b], { ...spec, useClubReferences: false }).solutions[0];
+  assert.equal(JSON.stringify(open.heldInterval), "[0,null]");
+  assert.equal(open.lowerHeldEndpointIncluded, false);
+  assert.equal(open.upperHeldEndpointIncluded, false);
+  assert.equal(geometryResult([a, b], { ...spec, range: [-10, -1] }).status, "NO_FEASIBLE_SOLUTION");
+});
+
+test("Constrained geometry rejects circular inputs, mixed context and contradictory geometry", () => {
+  const spec = { hold: "swingPlane", shotIds: ["a", "b"] };
+  const circular = iron("a", { attackAngle: attack(-4), clubPath: degrees(1, {
+    provenance: "derived_by_app", dependsOn: ["swingDirection"],
+  }) });
+  const good = iron("b", { attackAngle: attack(-4), clubPath: path(1) });
+  const dependent = geometryResult([circular, good], spec);
+  assert.equal(dependent.status, "DEPENDENT_INPUTS");
+  assert.ok(dependent.inputs[0].dependencies.fields.includes("swingDirection"));
+  const bad = iron("a", { attackAngle: attack(-4), clubPath: path(1), swingDirection: degrees(4) });
+  assert.equal(geometryResult([bad, good], spec).status, "NO_FEASIBLE_SOLUTION");
+  assert.equal(geometryResult([circular, { ...good, handedness: "left" }], spec).status, "MIXED_SHOT_CONTEXT");
+  assert.equal(geometryResult([iron("a", {}), good], spec).status, "INSUFFICIENT_DATA");
+
+  const derived = arcShot("a", -30, { lowPointDistance: lowPoint(20, "in", { dependsOn: ["swingRadius"] }) });
+  assert.equal(geometryResult([derived, arcShot("b", -25)], {
+    ...spec, hold: "swingRadius", fixed: { swingPlane: 60 },
+  }).status, "DEPENDENT_INPUTS");
+});
+
+test("Lower upward velocity does not imply shorter measured carry", () => {
+  const args = {
+    shots: [shot("reference", { ...carryContext, carry: reading(215, "yd") }),
+      shot("miss", { ...carryContext, launchAngle: degrees(10), ballSpeed: reading(150, "mph"),
+        dynamicLoft: degrees(13), carry: reading(232, "yd") })],
+    problems: [problem("carry", 1)], comparisons: [pair()],
+  };
+  const result = analyze(args);
+  assert.ok(150 * Math.sin(10 * rad) < 140 * Math.sin(14 * rad));
+  const launch = relevance(result, "launchAngle", "flight_transport").observations[0];
+  assert.equal(launch.outcomeDelta, 17);
+  assert.ok(launch.sensitivity.verticalDelta < 0);
+  assert.ok(launch.sensitivity.horizontalDelta > 0);
+  assert.equal(launch.status, "LAUNCH_CHANGE_CARRY_EFFECT_UNRESOLVED");
+  assert.equal(launch.scope, "LAUNCH_VECTOR_ONLY");
+  assert.equal(candidate(result, "launchAngle").level, P);
+  assert.equal(result.outcomes[0].primaryFactor, null);
 });
