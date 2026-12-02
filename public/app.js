@@ -1981,7 +1981,7 @@ function tile2(x){const i=x.lv==null?4:x.lv,p=[.97,.78,.65,.3,0][i],r=26,c=2*Mat
  const off=!!(x.av&&x.av.warn),jj=off&&i<2?3:i;let nx='';if(x.v!=null&&x.nx<x.lim&&i<2)nx=x.result.maxDeviation<=x.nx?'✓ already '+TNAME[ti+1]+' steady':'Next level: ±'+x.nx+x.u;
  const al=x.av&&x.av.position?'Average position:':'Average:';
  return'<div style="border:1.5px solid '+(off?LC[3]:i===2||i===3?LC[i]:'var(--line)')+';border-radius:14px;padding:12px 6px;text-align:center"><svg viewBox="0 0 64 64" width="64" height="64"><circle cx="32" cy="32" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="7"/><circle cx="32" cy="32" r="'+r+'" fill="none" stroke="'+LC[jj]+'" stroke-width="7" stroke-linecap="round" stroke-dasharray="'+(c*p)+' '+c+'" transform="rotate(-90 32 32)"/><text x="32" y="38" text-anchor="middle" font-size="18" font-weight="700" fill="'+LC[jj]+'">'+['✓','✓','!','!','–'][jj]+'</text></svg><div style="font-weight:600;font-size:14px;margin-top:4px">'+x.n+'</div>'+(x.av?'<div style="font-size:12px;margin-top:6px">'+al+' <b>'+x.av.txt+'</b></div>':'')+(x.av&&x.av.assessment?'<div style="font-size:12px;margin-top:3px;color:'+(off?LC[3]:'var(--acc)')+';font-weight:700">'+(off?'⚠ ':'')+x.av.assessment+'</div>':'')+(x.av&&x.av.target?'<div class="mut" style="font-size:11px;margin-top:3px">'+x.av.target+'</div>':'')+(x.v!=null?'<div style="font-size:12px;margin-top:7px">Consistency: <b>±'+consistencyDeviation(x.result)+x.u+'</b></div>':'')+'<div style="font-size:12px;font-weight:600;color:'+LC[i]+'">'+(x.av&&x.v==null?'More readings needed to rate consistency':'Consistency rating: '+LT[i])+'</div>'+(x.v!=null?'<div class="mut" style="font-size:12px;margin-top:3px">Consistency goal: within ±'+x.lim+x.u+'</div>':'')+(nx?'<div style="font-size:12px;margin-top:4px;color:var(--acc);font-weight:600">'+nx+'</div>':'')+'</div>'}
-function drawCons5(){const el=$('cons'),box=el.parentElement,ti=LI[level]??2;
+function drawCons5(el=$('cons'),box=el.parentElement){const ti=LI[level]??2;
  const L=LAWS.map(([n,key,u])=>{
   const match=worstConsistency(key),result=match?.result,lv=consistencyRating(result);
   return {n,u,result,v:lv==null?null:result.maxDeviation,av:avgInfo(n,match?.group),lim:result?.tolerance,nx:TIER[CONSISTENCY_FIELDS[key][1]][ti+1],lv};
@@ -2073,6 +2073,7 @@ function drawPhase3A(decision,duplicates=0){
  const multi=model.clubs.length>1;
  const clubHeading=name=>multi?'<h4>'+esc(name)+'</h4>':'';
  drawAvail();drawDisp2(true);flightCards2(true);
+ drawCons5($('measurement-cards'),$('other-measurements'));
  $('session-context').textContent=(multi?'Your clubs':model.clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
  $('sum').innerHTML=model.clubs.map(group=>clubHeading(group.club)+paired(group.summary)).join(multi?'<br>':'');
  $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
