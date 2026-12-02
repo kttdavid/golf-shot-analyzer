@@ -14,7 +14,7 @@ export async function testPhase3a(vm, context) {
       const decision=phase3aDecision();
       drawPhase3A(decision,duplicates);
       return JSON.parse(JSON.stringify({imported,duplicates,decision,before,report:window.Phase3AReport.buildReport(decision,hand),
-       rendered:{summary:$('sum').innerHTML,priorities:$('weak').innerHTML+$('bridge').innerHTML,assessments:$('landing-assessment').innerHTML+$('height-assessment').innerHTML+$('report-confidence').innerHTML,checks:$('cons').innerHTML}}));
+       rendered:{summary:$('sum').innerHTML,strengths:$('strong').innerHTML,priorities:$('weak').innerHTML+$('bridge').innerHTML,assessments:$('landing-assessment').innerHTML+$('height-assessment').innerHTML+$('report-confidence').innerHTML,checks:$('cons').innerHTML}}));
     };
   })()`, context);
   const C = [249, 250, 251, 248, 252, 249, 250, 251, 249, 251];
@@ -40,6 +40,32 @@ export async function testPhase3a(vm, context) {
   const observation = (result, key) => result.decision.observations.find(item => item.dimension === key);
   const assess = result => result.decision.clubs[0].assessments;
   const formal = (result, dimension) => result.decision.findings.find(item => item.type === "PATTERN_PROBLEM" && item.dimension === dimension);
+  const accurate = run(base());
+  assert.match(accurate.rendered.strengths, /10 of 10 shots with landing data finished in the target zone/);
+  assert.match(accurate.rendered.strengths, /Carry distance was steady/);
+  assert.match(accurate.rendered.strengths, /飛行距離表現穩定/);
+
+  const mixedStrengths = run(change(base(), 6, { offline: [22, 24, 26, 30, 31] }));
+  assert.equal(assess(mixedStrengths).landingAccuracy.verdict, "fail");
+  assert.match(mixedStrengths.rendered.strengths, /5 of 10 shots with landing data finished in the target zone/);
+  assert.match(mixedStrengths.rendered.strengths, /有落點資料的 10 球中，5 球落在目標區/);
+
+  const allMissed = [
+    { shot: 1, club: "Driver", carry: 140, offline: 30, ball_speed: 90 },
+    { shot: 2, club: "Driver", carry: 200, offline: 17, ball_speed: 120 },
+    { shot: 3, club: "Driver", carry: 270, offline: 85, ball_speed: 160 },
+  ];
+  const closest = run(allMissed);
+  assert.match(closest.rendered.strengths, /Shot 2 finished closest to the target line, 17 yd right and still outside the target zone/);
+  assert.match(closest.rendered.strengths, /第 2 球最接近目標線，偏右 17 碼，仍在目標區外/);
+  assert.match(run(allMissed, { handName: "left" }).rendered.strengths, /17 yd right/);
+  assert.match(run([...allMissed].reverse()).rendered.strengths, /Shot 2 finished closest/);
+
+  const sparse = run(base().slice(0, 2).map(({ offline, ...row }) => row));
+  assert.match(sparse.rendered.strengths, /carry distance averaged 249.5 yd across 2 readings/);
+  assert.match(sparse.rendered.strengths, /2 筆飛行距離的平均值為 249.5 碼/);
+  assert.doesNotMatch(sparse.rendered.strengths, /was steady|finished in the target zone/);
+
   const checkCases = [
     ["1 isolated severe carry", change(base(), 10, { carry: [209], height_ft: [78] }), "carry", "ISOLATED", 9],
     ["2 intermittent carry", change(base(), 9, { carry: [232, 233], height_ft: [97, 98] }), "carry", "INTERMITTENT", 8],

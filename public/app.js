@@ -2076,10 +2076,7 @@ function drawPhase3A(decision,duplicates=0){
  drawCons5($('measurement-cards'),$('other-measurements'));
  $('session-context').textContent=(multi?'Your clubs':model.clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
  $('sum').innerHTML=model.clubs.map(group=>clubHeading(group.club)+paired(group.summary)).join(multi?'<br>':'');
- $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
-    ...(group.landingPassed?[group.landing]:[]),
-  ...group.metGoals,
- ])).join('')||paired({en:'See the landing and height charts below.',zh:'請參閱下方的落點及彈道高度圖。'});
+ $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.strengths)).join('');
  const playerFocus=card=>card.player.recommendations.length
   ?'<h4>'+paired({en:'Recommended impact factors',zh:'建議改善的擊球因素'})+'</h4>'
    +card.player.recommendations.map(item=>'<div class="player-focus"><b>'+paired(item.direction)
