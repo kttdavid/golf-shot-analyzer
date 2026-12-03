@@ -98,34 +98,303 @@
       '部分結果需要更多證據或選擇，才能確定改善重點。'),
   };
 
-  function build({ assessed, decision, clubs, context, duplicates, shotCount, readingFlags }) {
+  const join = (parts, separator = ' · ') => pair(parts.map(item => item.en).join(separator), parts.map(item => item.zh).join(separator));
+  const numeric = n => String(Number(n.toFixed(2)));
+  const metricFields = {
+    centeredness: ['impact_offset', 'impact_height'], faceAngle: ['face_angle'], clubPath: ['path'],
+    attackAngle: ['aoa'], dynamicLoft: ['dyn_loft'], clubSpeed: ['club_speed'],
+    lowPointDistance: ['low_point'], swingDirection: ['swing_direction'], swingPlane: ['swing_plane'], swingRadius: ['swing_radius'],
+  };
+  const ballMetrics = {
+    carry: pair('Carry distance', '飛行距離'), offline: pair('Landing position', '落點'),
+    ballSpeed: pair('Ball speed', '球速'), launchAngle: pair('Launch angle', '起飛仰角'),
+    launchDirection: pair('Start direction', '起飛方向'), spinAxis: pair('Spin axis', '旋轉軸'),
+    spinRate: pair('Spin rate', '轉速'), apex: pair('Peak height', '最高點'),
+  };
+  const outcomeNames = titles;
+  const flightFields = ['carry', 'offline', 'apex', 'launch', 'launch_dir', 'spin', 'spin_axis', 'ball_speed', 'landing_angle', 'curve'];
+  const impactFields = ['impact_offset', 'impact_height', 'club_speed', 'face_angle', 'path', 'f2p', 'aoa', 'dyn_loft', 'sl'];
+  const geometryFields = ['swing_dir', 'swing_plane', 'swing_radius', 'low_point'];
+
+  function trajectory(club, minimum) {
+    const classified = club.rows.filter(row => row.heightClass && !row.untrusted?.includes('apex'));
+    const classes = new Set(classified.map(row => row.heightClass));
+    // No approved rule assigns a representative label to a mixed distribution.
+    const label = classified.length >= minimum && classes.size === 1
+      ? { low: pair('Low', '低'), medium: pair('Mid', '中'), high: pair('High', '高') }[classified[0].heightClass] : null;
+    return { label, classified: classified.length, result: club.official.consistency.apex };
+  }
+
+  function strengthsFor(club, display, facts, measured, readingFlags) {
+    const { official } = club, { consistency, accuracy, goalMatch, outcomes } = official;
+    const metric = window.Phase3AReport.measurement;
+    const items = [];
+    const add = (title, evidence) => items.push({ title, evidence });
+    if (accuracy.verdict === 'pass') add(pair('You found the target area', '落點掌握得不錯'), display.landing);
+    if (goalMatch.status === 'match') add(pair('You produced your intended shape', '打出了指定球形'), display.shapeGoal);
+    if (display.metGoals.includes(display.heightGoal)) add(pair('You matched your flight-height goal', '打出了指定高度'), display.heightGoal);
+    for (const key of ['carry', 'apex']) {
+      const result = consistency[key];
+      if (result.status !== 'PASS') continue;
+      const range = key === 'apex';
+      const value = metric(range ? result.observedRange : result.maxDeviation, key), limit = metric(result.tolerance, key);
+      add(range ? pair('Repeatable flight height', '彈道高度穩定') : pair('Repeatable carry', '飛行距離穩定'),
+        range ? pair('The peak-height range was ' + value.en + ' across ' + result.count + ' shots, within the ' + limit.en + ' limit.',
+          result.count + ' 球的最高點全距為 ' + value.zh + '，在 ' + limit.zh + ' 容許範圍內。')
+          : pair(result.count + ' shots stayed within the ±' + limit.en + ' carry window around your average.',
+            result.count + ' 球的飛行距離都在平均值 ±' + limit.zh + ' 內。'));
+    }
+    const flaggedSpeed = readingFlags.some(flag => flag.club === official.club);
+    const smash = outcomes.smash_factor;
+    if (!flaggedSpeed && smash?.status === 'WITHIN_TYPICAL' && smash.validCount >= consistency.ball_speed.minimum
+        && !measured.some(shot => shot.measurements.smashFactor?.quality === 'SUSPECT')) {
+      add(pair('Solid energy transfer', '擊球能量傳遞良好'), pair(
+        'Average smash factor was ' + smash.mean + ' over ' + smash.validCount + ' usable shots, within this club’s typical range.',
+        smash.validCount + ' 球的平均擊球效率為 ' + smash.mean + '，在這支球桿的常見範圍內。'));
+    }
+    const tech = [];
+    const seen = new Set();
+    for (const [key, fact] of Object.entries(facts)) {
+      const result = fact.consistency;
+      const related = key.startsWith('impact_') ? 'contact' : key;
+      if (seen.has(related) || result.status === 'INSUFFICIENT_DATA') continue;
+      const label = window.Phase3AReport.labels[key];
+      const referenceFit = fact.average?.assessment && !fact.average.warn
+        && (key.startsWith('impact_') || key === 'aoa' || key === 'low_point');
+      if (referenceFit) {
+        tech.push({ title: pair(label.en + ' within reference', label.zh + '在參考範圍內'),
+          evidence: pair(fact.average.txt + ' average. ' + fact.average.target,
+            '平均 ' + (window.__tz?.(fact.average.txt) ?? fact.average.txt) + '。' + (window.__tz?.(fact.average.target) ?? fact.average.target)) });
+      } else if (result.status === 'PASS' && (key !== 'club_speed' || !flaggedSpeed && !measured.some(shot => shot.measurements.clubSpeed?.quality === 'SUSPECT'))) {
+        const observed = metric(result.maxDeviation, key), limit = metric(result.tolerance, key);
+        tech.push({ title: pair(label.en + ' was repeatable', label.zh + '穩定'),
+          evidence: pair(result.count + ' readings stayed within ±' + limit.en + ' of their average (largest deviation ' + observed.en + ').',
+            result.count + ' 筆讀值都在平均值 ±' + limit.zh + ' 內（最大偏差 ' + observed.zh + '）。') });
+      } else continue;
+      seen.add(related);
+    }
+    if (items.length < 3 && tech.length) items.push(...tech.slice(0, 3 - items.length));
+    const inTarget = accuracy.inside.find(shot => !shot.untrusted?.includes('offline') && !shot.untrusted?.includes('carry'));
+    if (items.length < 3 && inTarget && accuracy.verdict !== 'pass') {
+      const number = inTarget.shot_no;
+      const carry = metric(inTarget.carry, 'carry');
+      const offset = metric(Math.abs(inTarget.offline), 'offline');
+      add(pair('Shot ' + number + ' found the target area', '第 ' + number + ' 球落在目標區'),
+        pair('It carried ' + carry.en + ' and finished ' + offset.en + ' from the target line, inside its carry-adjusted corridor.',
+          '飛行距離 ' + carry.zh + '，落點離目標線 ' + offset.zh + '，在按該球飛行距離計算的目標範圍內。'));
+    }
+    return items.slice(0, 3);
+  }
+
+  function chartsFor(club, group, display, decision, hand) {
+    const { official } = club, { accuracy, pattern } = official;
+    const sign = hand === 'left' ? -1 : 1;
+    const left = accuracy.misses.filter(shot => shot.offline * sign < 0).length;
+    const right = accuracy.misses.length - left;
+    const formal = group.findings.find(item => item.type === 'PATTERN_PROBLEM' && item.dimension === 'landing');
+    const direction = formal ? (Number(formal.variant) * sign < 0
+      ? pair('Repeated left misses', '反覆偏左') : pair('Repeated right misses', '反覆偏右'))
+      : left && right ? pair('Misses on both sides', '左右兩側都有失誤')
+        : left ? pair('Misses finished left', '失誤球落在左側')
+          : right ? pair('Misses finished right', '失誤球落在右側')
+            : accuracy.eligible ? pair('No measured misses', '有落點量測的球皆未偏出')
+              : pair('Direction unavailable', '無法評估落點方向');
+    const flight = group.assessments.ballFlightConsistency;
+    const curved = (pattern.spinCounts['draw spin'] ?? 0) + (pattern.spinCounts['fade spin'] ?? 0);
+    const directionNote = pair(left + ' left · ' + right + ' right outside the corridor',
+      '目標區外：左側 ' + left + ' 球 · 右側 ' + right + ' 球');
+    const fieldEvidence = window.Phase3AReport.evidence;
+    const noteworthy = dimension => {
+      const observations = group.observations.filter(item => item.characteristic === 'ISOLATED' && dimension.includes(item.dimension));
+      const shown = new Set(observations.map(item => item.id));
+      return [
+        ...observations.map(item => ({ kind: 'unusual', copy: fieldEvidence(item, hand) })),
+        ...decision.monitoring.filter(item => item.club === club.club && !shown.has(item.id)
+          && dimension.includes(item.observation?.dimension ?? dimensions[item.domain])).map(item => ({
+          kind: 'monitor', copy: item.observation ? fieldEvidence(item.observation, hand) : outcomeEvidence(item),
+        })),
+      ];
+    };
+    return {
+      landing: {
+        accuracy: { onTarget: accuracy.onTarget, eligible: accuracy.eligible, rate: accuracy.rate,
+          verdict: accuracy.verdict, status: accuracy.status },
+        direction, directionNote,
+        curve: { distribution: display.shapesLine, classified: pattern.eligible, curved,
+          confirmed: flight.status === 'MEANINGFUL_VARIATION' && flight.evidence?.method === 'DIRECT_CURVE', copy: display.flight },
+        notes: noteworthy(['landing', 'carry', 'start', 'curve', 'repeatability', 'shape']),
+      },
+      height: { ...trajectory(club, official.consistency.apex.minimum), notes: noteworthy(['height']), goal: display.heightGoal },
+    };
+  }
+
+  function compareCopy(example, hand) {
+    return example?.readings?.length ? window.Phase3AReport.linkedReadings(example, hand, () => true) : null;
+  }
+
+  function pairValues(field, value) {
+    return window.Phase3AReport.measurement(value, field);
+  }
+
+  function performanceValues(problem) {
+    const { assessment, impactProxy } = problem;
+    if (problem.domain === 'carryConsistency' && Number.isFinite(assessment?.maxDeviation)) {
+      const current = pairValues('carry', assessment.maxDeviation), goal = pairValues('carry', assessment.tolerance);
+      return { current: pair('Up to ±' + current.en + ' from your mean', '與平均值最多相差 ±' + current.zh),
+        goal: pair('Within ±' + goal.en + ' of your mean', '在平均值 ±' + goal.zh + ' 內') };
+    }
+    if (problem.domain === 'landingAccuracy' && assessment?.status === 'assessed' && impactProxy) {
+      return { current: pair(assessment.onTarget + ' / ' + assessment.eligible + ' on target',
+        assessment.eligible + ' 球中 ' + assessment.onTarget + ' 球落在目標區'),
+      goal: pair('Within ±' + numeric(assessment.targetFraction * 100) + '% of each shot’s carry',
+        '在每球飛行距離的 ±' + numeric(assessment.targetFraction * 100) + '% 內') };
+    }
+    return null;
+  }
+
+  function technology(item, facts, hand) {
+    const summary = factorSummary(item);
+    const technical = item.context.filter(record => record.source === 'PHASE_3B' && record.associationSupported);
+    const examples = technical.flatMap(record => record.evidence.comparisons ?? []);
+    const readings = (metricFields[item.id] ?? []).flatMap(key => {
+      const fact = facts[key];
+      if (!fact) return [];
+      const { consistency, average } = fact;
+      const assessed = consistency.status !== 'INSUFFICIENT_DATA';
+      const label = window.Phase3AReport.labels[key];
+      const translate = text => pair(text, window.__tz?.(text) ?? text);
+      return assessed || average ? [{
+        label, average: average ? translate(average.txt) : null,
+        reference: average?.assessment ? translate(average.target) : null,
+        consistency: assessed ? pairValues(key, consistency.maxDeviation) : null,
+        goal: assessed ? pairValues(key, consistency.tolerance) : null,
+      }] : [];
+    });
+    const observations = item.physics.observations.filter(record => ['DATA_SUPPORTED_RELEVANCE', 'LOCAL_LAUNCH_RESPONSE_RELEVANCE',
+      'RELEVANT_CHANNEL_FACTOR_UNMEASURED', 'FACTOR_CHANGE_DIRECTION_UNRESOLVED'].includes(record.status))
+      .filter(record => ballMetrics[record.channel]).map(record => {
+        const channel = ballMetrics[record.channel];
+        const shot = record.shotId.split('|')[0], peer = record.referenceId.split('|')[0];
+        const unit = { ballSpeed:'ball_speed', launchDirection:'launch_dir', launchAngle:'launch', spinAxis:'spin_axis',
+          spinRate:'spin', carry:'carry', offline:'offline', apex:'apex' }[record.channel];
+        const delta = Number.isFinite(record.channelDelta) ? (unit === 'spin' ? pair(numeric(record.channelDelta) + ' rpm', numeric(record.channelDelta) + ' rpm')
+          : pairValues(unit, record.channelDelta)) : null;
+        return { scope: record.scope, text: pair(
+          'Shot ' + shot + ' vs. shot ' + peer + ': ' + channel.en + (delta ? ' changed by ' + delta.en : ' differed') + '.',
+          '第 ' + shot + ' 球與第 ' + peer + ' 球相比，' + channel.zh + (delta ? '相差 ' + delta.zh : '有差異') + '。') };
+      });
+    const compatible = item.physics.comparisons.filter(record => record.status === 'SUPPORTED' && ballMetrics[record.response]);
+    const association = compatible.map(record => {
+      const shot = record.shotId.split('|')[0], peer = record.referenceId.split('|')[0];
+      const channel = ballMetrics[record.response];
+      const delta = numeric(record.responseDelta) + ' ' + (record.responseUnit === 'deg' ? '°' : record.responseUnit);
+      return pair('Shot ' + shot + ' vs. shot ' + peer + ' · ' + channel.en + ' changed by ' + delta + '.',
+        '第 ' + shot + ' 球與第 ' + peer + ' 球相比 · ' + channel.zh + '相差 ' + delta + '。');
+    });
+    const why = examples.length || compatible.some(item => item.scope === 'OBSERVED_OUTCOME')
+      ? pair('Comparable shots show this measurement changing alongside the ball-flight result.',
+        '可比較的球次顯示，這項量測與球路結果同時改變。')
+      : compatible.length || observations.some(record => record.scope === 'LOCAL_LAUNCH_RESPONSE_ONLY')
+        ? pair('The comparison supports a launch relationship. Its effect on carry remains undetermined.',
+          '對照支持與起飛條件的關聯，對飛行距離的影響仍未確定。')
+        : observations.length
+          ? pair('The shot comparison makes this a useful factor to investigate in another session.',
+            '球次對照顯示這個因素值得在下次練習中進一步檢查。')
+          : pair('The available readings leave this as a possible explanation to check.',
+            '現有量測只顯示這是值得查證的可能解釋。');
+    return { ...summary, readings, why, examples: examples.map(example => compareCopy(example, hand)).filter(Boolean),
+      physicsReadings: [...association, ...observations.map(item => item.text)] };
+  }
+
+  function geometryCard(item, readings, hand, reverse) {
+    const observation = geometrySummary(item);
+    return {
+      ...observation,
+      readings, measured: observation.observations.map(entry => ({
+        level: entry.level, comparisons: entry.comparisons.map(example => compareCopy(example, hand)).filter(Boolean),
+      })),
+      conditional: item.physics.conditional.flatMap(record => {
+        if (record.alternatives?.length) return [record];
+        if (record.source !== 'observations.geometryBounds') return [];
+        const bounds = reverse.get(record.shotId)?.geometryBounds;
+        const intervals = (bounds?.solutions ?? []).flatMap(solution => solution.projections
+          .filter(projection => projection.shotId === record.shotId && Array.isArray(projection[item.id]))
+          .map(projection => ({ interval: projection[item.id], unit: 'deg', referenceApplied: projection.referencePlaneApplied })));
+        return intervals.length ? [{ ...record, intervals, scope: bounds.scope }] : [];
+      }),
+    };
+  }
+
+  function build({ assessed, decision, clubs, context, duplicates, shotCount, readingFlags, measurements = {} }) {
     const hand = context.handedness;
-    const selected = decision.priorities.map(priority => presentationFor(priority, hand, decision.technicalAssessments));
-    const coaching = Object.fromEntries(selected.map(({ item, coaching }) => [item.id, coaching]));
-    const display = window.Phase3AReport.buildReport({ ...assessed, priorities: selected.map(({ item }) => item) }, hand, coaching);
-    const cards = display.cards.map((card, index) => ({ ...card, rank: decision.priorities[index].rank }));
-    const clubViews = display.clubs.map(group => {
-      const assessment = assessed.clubs.find(item => item.club === group.club).assessments;
+    const selected = [...decision.priorities, ...(decision.tieOptions ?? [])];
+    const views = selected.map(priority => presentationFor(priority, hand, decision.technicalAssessments));
+    const coaching = Object.fromEntries(views.map(({ item, coaching }) => [item.id, coaching]));
+    const display = window.Phase3AReport.buildReport({ ...assessed, priorities: views.map(({ item }) => item) }, hand, coaching);
+    // The summary still describes only engine-selected results, even when ties exist.
+    const playerClubs = selected.length === decision.priorities.length ? display.clubs
+      : window.Phase3AReport.buildReport({ ...assessed, priorities: views.slice(0, decision.priorities.length).map(({ item }) => item) }, hand, coaching).clubs;
+    const cards = display.cards.slice(0, decision.priorities.length).map((card, index) => ({ ...card, rank: decision.priorities[index].rank }));
+    const clubViews = playerClubs.map(group => {
+      const assessedClub = assessed.clubs.find(item => item.club === group.club);
+      const club = clubs.find(item => item.club === group.club);
+      const assessment = assessedClub.assessments;
       const consistency = assessment.consistency;
       const strengths = [...(group.landingPassed ? [group.landing] : []), ...group.metGoals];
       if (consistency.carry.status === 'PASS') strengths.push(pair('Carry distance stayed within its consistency tolerance.', '飛行距離維持在穩定度容許值內。'));
       if (consistency.apex.status === 'PASS') strengths.push(pair('Flight height stayed within its consistency range.', '彈道高度維持在穩定度容許範圍內。'));
-      return { ...group, strengths };
+      const strengthHighlights = strengthsFor(club, group, measurements[group.club] ?? {},
+        (decision.physicsInputs ?? []).filter(shot => club.rows.some(row => row.id === shot.id)), readingFlags);
+      return { ...group, strengths, strengthHighlights, charts: chartsFor(club, assessedClub, group, decision, hand),
+        coverage: [flightFields, impactFields, geometryFields].map(fields =>
+          fields.map(field => ({ field, count: club.rows.filter(row => Number.isFinite(row[field])).length, total: club.rows.length }))),
+      };
     });
-    const priorities = decision.priorities.map((priority, index) => ({
-      id: priority.id, club: priority.club, rank: priority.rank, memberIds: priority.memberIds, shotIds: priority.shotIds,
-      level: priority.materiality.level, formalTypes: priority.formalTypes,
-      title: cards[index].title, summary: cards[index].evidence,
-      primaryFactor: factorSummary(priority.focus.primaryFactor),
-      contributingFactors: priority.focus.contributingFactors.map(factorSummary),
-      possibleFactors: priority.focus.possibleFactors.map(factorSummary),
-      selectedFactors: priority.focus.impactFactors.map(factorSummary),
-      unrankedFactors: priority.focus.unrankedFactors.map(factorSummary),
-      geometryFactors: priority.focus.geometryFactors.map(geometrySummary),
+    const officialClubs = new Map(clubs.map(club => [club.club, club.official]));
+    const reverse = new Map((decision.evidence?.reverse.observations ?? []).map(shot => [shot.shotId, shot]));
+    const projected = selected.map((priority, index) => {
+      const card = display.cards[index];
+      const members = priority.members ?? [priority];
+      const facts = measurements[priority.club] ?? {};
+      const { focus } = priority;
+      const projectFactor = item => technology(item, facts, hand);
+      const chosen = focus.impactFactors.filter(item => item.label !== 'POSSIBLE_FACTOR');
+      const investigationCandidates = focus.impactFactors.filter(item => item.label === 'POSSIBLE_FACTOR');
+      const evidenceLed = focus.evidenceLedPossibleFactors;
+      const investigations = investigationCandidates.length ? investigationCandidates : evidenceLed.length <= 2 ? evidenceLed : [];
+      const visible = new Set([...chosen, ...investigations].map(item => item.id));
+      const otherFactors = [...new Map([focus.primaryFactor, ...focus.contributingFactors, ...focus.possibleFactors, ...focus.unrankedFactors]
+        .filter(item => item && !visible.has(item.id)).map(item => [item.id, item])).values()];
+      const linkedOfflineCheck = members.some(member => member.domain === 'landingAccuracy'
+        && officialClubs.get(member.club)?.consistency.offline.status === 'FAIL');
+      const technicalTypes = [...new Set([...(priority.formalTypes ?? []),
+        ...(linkedOfflineCheck ? ['CONSISTENCY_PROBLEM'] : [])])];
+      return {
+        technicalTypes,
+        moreInvestigations: !investigations.length && evidenceLed.length > 2,
+        id: priority.id, club: priority.club, rank: priority.rank, memberIds: priority.memberIds, shotIds: priority.shotIds,
+        level: priority.materiality.level, formalTypes: priority.formalTypes, title: card.title, summary: card.evidence,
+        outcomes: members.map(member => ({ name: outcomeNames[member.domain], values: performanceValues(member) })).filter(item => item.values),
+        primaryFactor: factorSummary(focus.primaryFactor), contributingFactors: focus.contributingFactors.map(factorSummary),
+        possibleFactors: focus.possibleFactors.map(factorSummary), selectedFactors: focus.impactFactors.map(factorSummary),
+        unrankedFactors: focus.unrankedFactors.map(factorSummary), chosen: chosen.map(projectFactor),
+        investigations: investigations.map(projectFactor), otherFactors: otherFactors.map(projectFactor),
+        geometryFactors: focus.geometryFactors.map(geometrySummary),
+        relatedGeometry: focus.geometryFactors.filter(item => item.supported || item.physics.conditional.length)
+          .map(item => geometryCard(item, projectFactor(item).readings, hand, reverse))
+          .filter(item => item.measured.length || item.conditional.length), card,
+      };
+    });
+    const priorities = projected.slice(0, decision.priorities.length);
+    const tieOptions = projected.slice(priorities.length);
+    const unresolved = decision.unresolvedAssessments.map(item => ({
+      id: item.id, club: item.club, name: outcomeNames[item.domain],
+      status: item.status,
     }));
     return { version: '2-C.1', decisionAuthority: 'V2-B', context, duplicates, shotCount, status: decision.status,
       clubs: clubViews, cards, priorities, selectionMessage: statusCopy[decision.status] ?? null,
-      monitoring: decision.monitoring, tiedCandidates: decision.tiedCandidates.map(({ id, club, memberIds, materiality }) =>
+      monitoring: decision.monitoring, unresolved, tieOptions, rankingIssue: decision.ranking.unresolved,
+      monitoringCount: decision.monitoring.length, tiedCandidates: decision.tiedCandidates.map(({ id, club, memberIds, materiality }) =>
         ({ id, club, memberIds, level: materiality.level })),
       remainingSelectionSlots: decision.remainingSelectionSlots, unresolvedAssessments: decision.unresolvedAssessments,
       audit: { assessed, decision, clubs, readingFlags } };

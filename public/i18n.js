@@ -77,6 +77,17 @@ var EX={
 'Checking what repeats':'檢查哪些結果會重複','One-sided misses, two-sided misses and shot-to-shot changes':'檢查單邊失誤、雙邊失誤與逐球變化','Connecting results to measured factors':'把球路結果連到實測因素','Looking for the clearest explanation':'尋找最清楚的解釋','The measured results are steady':'實測結果穩定','Measured club data is steady for your level':'桿頭數據的穩定度符合你的程度','Not enough club data shown':'沒有足夠的桿頭數據',
 'Your game,':'你的球技，','decoded':'完整解讀','New to golf data?':'第一次看高爾夫數據？','Tap any':'點選任何','underlined term':'有底線的詞','to see what it means in plain English.':'就能看到白話解釋。',
 'Ball-flight assessments':'球路評估','See official consistency checks':'查看正式穩定度檢查','Checking the ball-flight measurements in your session.':'正在檢查這組球的球路量測。','Your clubs':'球桿組合',
+'What should you work on?':'接下來該改善什麼？',
+"Let's break it down":'一起看看擊球細節',
+'What may be causing your ball flight problems?':'哪些因素可能影響你的球路？',
+'Want to know how to improve?':'想知道如何改善？',
+"Keep reading. Let's find out what's behind your ball flight.":'繼續往下看，一起找出球路問題背後的原因。',
+'Measurement coverage and limits':'量測涵蓋範圍與限制',
+'Glossary':'詞彙表','Understand your golf data':'了解你的高爾夫數據',
+'Contact & speed':'擊球點與速度','Horizontal delivery':'水平方向的擊球條件','Vertical delivery':'垂直方向的擊球條件',
+'Average unavailable.':'沒有可用的平均值。','Swing geometry measurements':'揮桿幾何量測',
+'Tap any shot to view its measurements.':'點選任一球查看量測。',
+'Ball flight':'球路','Impact factors':'擊球因素','Swing geometry':'揮桿幾何','Understanding results':'理解評估結果',
 'Shots summary':'本次擊球摘要','What you do well':'你做得不錯的地方','✅ What you do well':'✅ 你做得不錯的地方','💪 These are real strengths. Nice work, this is a great base to build on.':'💪 這些是你真正的優點，做得很好，這是很棒的基礎。',
 'What should I improve?':'我應該改善什麼？','What to work on':'接下來要改進的','Unusual misses':'不尋常的失誤','Unusual miss':'不尋常的失誤','Important misses from this session that do not yet define your usual pattern.':'這次出現、但還不能代表你平常球路的重要失誤。','One shot that stands out from an otherwise stable pattern.':'這球和你這次大多數的球明顯不同。','What may explain this shot':'這球為什麼會打偏？','Good news: just one thing to focus on.':'好消息：只需要專注在一件事。','Start with the ball-flight result. The measured factors below explain why it may be happening.':'先看球實際飛成什麼樣；下面的實測因素會解釋可能原因。',
 'The numbers:':'數據：','Why it matters:':'為什麼重要：','🎯 Your goal:':'🎯 你的目標：','Let’s break it down':'一步步拆解',
@@ -444,6 +455,11 @@ var RULES=[
 [/^(Raise|Lower) the average dynamic loft(?: while keeping it repeatable| and reduce variation to ±([-\d.]+)° or less)\.$/,function(m){return (m[1]==='Raise'?'提高':'降低')+'平均動態仰角'+(m[2]?'，並把變化控制在 ±'+m[2]+'° 以內':'，同時維持穩定')+'。'}],
 [/^A better-matched average should help move launch and peak height toward your selected flight\.$/,function(){return '平均值更符合目標後，起飛角和最高點應更接近你選的球路。'}],
 [/^(\d+) of (\d+) shots landed on target(?:\. Most common shot: (.*)\.)?$/,function(m){return m[2]+' 球裡有 '+m[1]+' 球落在目標範圍內'+(m[3]?'。最常見的是 '+SH(m[3].replace(/^./,function(c){return c.toUpperCase()}))+'。':'')}],
+[/^Shot (\d+(?:\.\d+)?) · ((Straight|Draw|Fade|Slice|Hook|Push|Pull|Shape unavailable)\. .+)$/,function(m){
+ var label=m[3],translated=tz(m[2]);
+ var shape=window.Phase3AReport?.shapeName(label,typeof hand==='undefined'?'right':hand);
+ return '第 '+m[1]+' 球 · '+(shape?translated.replace(SH(label),shape):translated);
+}],
 [/^(Straight|Draw|Fade|Slice|Hook|Push|Pull|Shape unavailable)\. (On target|Outside target)\. Carry (\d+) yd, (?:(\d+) yd (left|right) of target|(on the target line))\.$/,function(m){return (m[1]==='Shape unavailable'?'球路資料不足':SH(m[1]))+'。'+(m[2]==='On target'?'落在目標範圍內':'落在目標範圍外')+'。飛行 '+m[3]+' 碼，'+(m[6]?'落在目標線上':'偏'+side(m[5])+' '+m[4]+' 碼')+'。'}],
 [/^(Straight|Draw|Fade|Slice|Hook|Push|Pull|Push draw|Pull fade|Right miss|Left miss|On target): (.*)\. Carry (\d+) yd, (\d+) yd (left|right) of target\.$/,function(m){var d=DESCZ(m[2]);return SH(m[1])+'：'+(d||m[2])+'。飛行 '+m[3]+' 碼，偏'+side(m[5])+' '+m[4]+' 碼。'}],
 [/^(Straight|Draw|Fade|Slice|Hook|Push|Pull|Push draw|Pull fade|Right miss|Left miss|On target): (.*)\. Carry (\d+) yd, on the target line\.$/,function(m){return SH(m[1])+'：'+(DESCZ(m[2])||m[2])+'。飛行 '+m[3]+' 碼，剛好在目標線上。'}],

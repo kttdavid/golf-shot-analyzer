@@ -117,3 +117,111 @@ details.gl dt{font-weight:700;margin-top:12px}details.gl dd{margin:2px 0 0;color
 .outcome-priority h4{margin:16px 0 8px}
 .player-focus + .player-focus{margin-top:14px}
 .player-focus p{margin:4px 0;font-size:15px}
+
+/* V2-C.2 player report */
+#p2{--forest:#173d2c;--champagne:#ead3a4;--report-accent:#89662f;--report-good:#197648;--report-fair:#806000;--report-warn:#a54b18;--report-neutral:var(--mut);font-variant-numeric:tabular-nums}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) #p2{--report-accent:#e5c78c;--report-good:#77d6a0;--report-fair:#f2d07d;--report-warn:#ffac78}}
+:root[data-theme="dark"] #p2{--report-accent:#e5c78c;--report-good:#77d6a0;--report-fair:#f2d07d;--report-warn:#ffac78}
+#p2 .hero{padding-top:36px}
+#p2 .report-section{margin:clamp(30px,5vw,54px) 0 0}
+#p2 h2{border:0;padding:0;margin:0 0 14px;font-size:clamp(22px,3.5vw,30px);letter-spacing:-.024em;line-height:1.22}
+#p2 .shots-summary{margin-top:28px;padding-top:22px;border-top:1px solid var(--line)}
+#sum p{max-width:68ch;margin:0 0 12px;font-size:clamp(17px,2.5vw,21px);font-weight:450;line-height:1.58}
+.report-club{margin:0 0 8px;color:var(--mut);font-size:14px;font-weight:700}
+.report-strengths{list-style:none;padding:0;margin:0}
+.report-strengths li{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:start;column-gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.report-strengths h3{font-size:17px;margin:0}
+.report-strengths p,.technical-factor p,.recap-item p{margin:4px 0}
+.report-strengths p,.technical-factor p,.chart-method{color:var(--mut)}
+.strength-check{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--acc2);color:var(--report-good);font-weight:750}
+#p2 .outcome-priority{border:1px solid var(--line);border-left:3px solid var(--report-accent);margin-top:12px;padding:clamp(16px,4vw,27px)}
+#p2 .outcome-priority h3,.technical-card h3,.recap-item h3{color:inherit;font-size:clamp(19px,3vw,25px);line-height:1.27;letter-spacing:-.015em;margin:4px 0 8px}
+.outcome-priority p{margin:5px 0}
+.report-kicker,.technical-label,.recap-label{color:var(--report-accent);font-size:.875rem;font-weight:750;letter-spacing:.07em;text-transform:uppercase}
+.report-kicker{margin:0 0 5px}
+.report-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px 14px;margin:12px 0 0;padding:11px 0 0;border-top:1px solid var(--line)}
+.report-values dt{font-size:.875rem;color:var(--mut);font-weight:650}
+.report-values dd{margin:1px 0 0;font-weight:650}
+.report-transition{text-align:center;margin-top:23px;padding:9px;color:var(--mut)}
+.report-transition b{color:var(--ink)}
+.report-transition p{margin:2px 0}
+.report-transition span[aria-hidden]{display:block;margin-top:5px;color:var(--acc);font-size:20px}
+.report-state{margin:0;padding:12px 0;color:var(--mut);border-bottom:1px solid var(--line)}
+#tie-choices fieldset{margin:14px 0 0;border:1px solid var(--line);border-radius:12px;padding:12px 16px;background:var(--card)}
+#tie-choices legend{padding:0 4px;font-weight:700}
+#tie-choices p{margin:0 0 8px;color:var(--mut)}
+#tie-choices label{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:7px 0}
+#tie-choices input{width:18px;height:18px;accent-color:var(--acc)}
+.chart-panel{padding:clamp(14px,3.5vw,26px)}
+.chart-panel>h3{font-size:clamp(18px,3vw,22px);letter-spacing:-.016em;margin:0 0 12px}
+.chart-insights{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0 0;border-block:1px solid var(--line)}
+.height-insights{grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
+.chart-insight{padding:13px 12px;min-width:0}
+.chart-insight+.chart-insight{border-left:1px solid var(--line)}
+.chart-insight h4{font-size:.875rem;color:var(--mut);margin:0 0 5px}
+.chart-insight p,.chart-method,.outcome-note p{margin:4px 0 0}
+.chart-value{font-weight:750}
+.chart-method,.chart-insight .mut{font-size:.9rem}
+.outcome-note{margin-top:10px;border-left:2px solid var(--line);padding-left:12px}
+.chart-body svg [tabindex]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.technical-card{padding:clamp(16px,4vw,26px)}
+.technical-card h4,.technical-card h5{margin:0;font-size:1rem}
+.technical-card .technical-label{margin-top:19px;padding-top:13px;border-top:1px solid var(--line);font-size:.875rem}
+.technical-primary{font-weight:650;margin:7px 0}
+.technical-factor{padding:12px 0;border-top:1px solid var(--line)}
+.technical-factor h5{margin:12px 0 0;font-size:.9rem}
+.technical-factor .factor-level{font-size:.875rem;color:var(--report-accent);font-weight:650}
+.technical-factor .factor-direction{color:var(--ink);font-weight:650}
+.technical-reading .report-values{margin:4px 0;padding:0;border:0}
+.report-evidence{margin:9px 0;font-size:.95rem}
+.report-evidence summary{cursor:pointer;color:var(--acc);font-weight:650}
+.report-disclosure>summary{display:flex;align-items:center;gap:12px;font-weight:720;cursor:pointer;list-style:none;min-height:31px}
+.report-disclosure>summary::-webkit-details-marker{display:none}
+.report-disclosure>summary::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 5px 3px auto;flex:none}
+.report-disclosure[open]>summary::after{transform:rotate(225deg);margin-top:7px}
+.report-disclosure>summary svg{width:23px;height:23px;flex:none;fill:none;stroke:var(--acc);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.report-disclosure>summary small{display:block;color:var(--mut);font-weight:450;font-size:.875rem}
+#p2 #other-measurements,#p2 #glossary{margin-top:24px}
+.measure-group h4{margin:18px 0 8px}
+.measure-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.measure-tile{border:1px solid var(--line);border-radius:10px;padding:11px;min-width:0}
+.measure-tile svg{display:block;width:41px;height:41px;color:var(--report-neutral);margin-bottom:6px}
+.measure-tile[data-overall="good"] svg,.measure-good{color:var(--report-good)}
+.measure-tile[data-overall="fair"] svg,.measure-fair{color:var(--report-fair)}
+.measure-tile[data-overall="attention"] svg,.measure-warn{color:var(--report-warn)}
+.measure-tile .measure-good,.measure-tile .measure-fair,.measure-tile .measure-warn{font-weight:650}
+.measure-tile h5,.measure-tile p{margin:0 0 4px;font-size:.875rem}
+.measure-tile h5{font-size:1rem}
+.measure-consistency{margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+.coverage-total{font-weight:700}
+.coverage-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.coverage-group h4{margin:12px 0 4px}
+.coverage-group ul{list-style:none;padding:0;margin:0}
+.coverage-group li{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:0 6px;padding:4px 0;border-top:1px solid var(--line);font-size:.875rem}
+.coverage-group li>span:last-child{color:var(--mut)}
+#recap.recap-panel{background:var(--forest);color:#f7f9f4;border:0;border-radius:14px;padding:clamp(19px,5vw,36px)}
+.recap-item{padding:15px 0;border-top:1px solid #ffffff35}
+.recap-item .report-kicker,.recap-label,.recap-factor h4{color:var(--champagne)}
+.recap-factor h4{font-size:1.14rem;margin:5px 0 0}
+.recap-factor{margin-bottom:12px}
+.recap-item .report-club,.recap-item .report-values dt,.recap-close{color:#deeadf}
+.recap-item .report-values{border-color:#ffffff35}
+#recap .term{border-color:var(--champagne)}
+#recap .term:hover{color:var(--champagne)}
+.recap-close{margin:14px 0 0}
+#gl-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+#gl-list h4{margin:12px 0 3px}
+#gl-list button{margin:4px 10px 4px 0;text-align:left}
+#p2 :focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+#recap :focus-visible{outline-color:var(--champagne)}
+@media(max-width:590px){
+  #p2 .hero{padding-top:40px}
+  .chart-insights,.height-insights,.coverage-grid{grid-template-columns:1fr}
+  .chart-insight+.chart-insight{border-left:0;border-top:1px solid var(--line)}
+  .chart-insight{padding:9px 0}
+  .measure-row{grid-template-columns:1fr}
+  .measure-tile{display:grid;grid-template-columns:43px minmax(0,1fr);gap:0 7px}
+  .measure-tile svg{grid-row:1/4}
+  .measure-tile h5,.measure-average,.measure-consistency{grid-column:2}
+  #gl-list{grid-template-columns:1fr}
+}

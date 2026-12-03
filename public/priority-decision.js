@@ -307,15 +307,17 @@
       evidence = { reverse, counterfactual: scenarios.length
         ? window.PhysicsCounterfactual.solve({ shots, scenarios, geometryConstraints }) : null };
     }
+    const withFocus = (priority, rank) => ({ ...priority, rank,
+      focus: focus(priority, evidence?.reverse.outcomes ?? [],
+        factorContexts.filter(item => item.priorityId === priority.id || priority.memberIds.includes(item.priorityId)),
+        factorComparisons.filter(item => item.priorityId === priority.id)) });
     let rank = 1;
     const priorities = ranking.tiers.flatMap(tier => {
-      const selected = tier.map(priority => ({ ...priority, rank: tier.length === 1 ? rank : null,
-        focus: focus(priority, evidence?.reverse.outcomes ?? [],
-          factorContexts.filter(item => item.priorityId === priority.id || priority.memberIds.includes(item.priorityId)),
-          factorComparisons.filter(item => item.priorityId === priority.id)) }));
+      const selected = tier.map(priority => withFocus(priority, tier.length === 1 ? rank : null));
       rank += tier.length;
       return selected;
     });
+    const tieOptions = ranking.tiedCandidates.map(priority => withFocus(priority, null));
     const monitoring = detections.filter(item => item.status === 'MONITORING');
     const unresolvedAssessments = [...detections.filter(item => item.status === 'UNRESOLVED_MATERIALITY'),
       ...assessmentCoverage.filter(item => item.status === 'INSUFFICIENT_DATA')];
@@ -324,7 +326,7 @@
       : unresolvedAssessments.length ? 'INSUFFICIENT_EVIDENCE' : priorities.length ? 'RESOLVED'
         : monitoring.length ? 'MONITORING' : assessmentCoverage.some(item => item.status === 'ASSESSED') ? 'SATISFACTORY' : 'NOT_ASSESSED';
     return { status, monitoring, unresolvedAssessments, assessmentCoverage,
-      tiedCandidates: ranking.tiedCandidates, remainingSelectionSlots: ranking.remainingSelectionSlots,
+      tiedCandidates: ranking.tiedCandidates, tieOptions, remainingSelectionSlots: ranking.remainingSelectionSlots,
       detections, officialAssessments: detections.map(({ id, assessment }) => ({ id, assessment })),
       ...combined, ranking, priorities, evidence };
   }

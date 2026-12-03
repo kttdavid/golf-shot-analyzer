@@ -266,6 +266,7 @@
         const launch = evidenceReading(idea.launch, 'launch_dir', hand);
         const path = evidenceReading(idea.path, 'path', hand);
         return {
+          factor: idea.factor,
           direction: pair('Bring face direction closer to the intended start line', '讓桿面方向更接近預定起飛線'),
           reason: join([referenceLabels.TARGET_GUIDED, pair(
             'Shot ' + idea.exampleShot + ' recorded a local face angle of ' + face.en + ', club path ' + path.en
@@ -310,7 +311,7 @@
           '下次練習再確認' + outcome.zh + '是否重現相同的量測關聯。')
         : (idea.kind === 'TARGET_GUIDED' ? goal : null) ?? pair('Next session, compare ' + outcome.en + ' alongside this observed reference (' + reference.en + ').',
           '下次練習對照' + outcome.zh + '及本次實測參考（' + reference.zh + '）。');
-      return { direction, reason, objective };
+      return { factor: idea.factor, direction, reason, objective };
     });
     const caveat = recommendations.length && !result?.suppressCombinedCaveat && result?.supported.length > 1 && !result.primary
       ? pair('Several factors moved together. Use these comparisons to narrow the focus next session.',
@@ -547,5 +548,5 @@
     });
     return { cards, clubs };
   }
-  window.Phase3AReport = Object.freeze({ buildReport });
+  window.Phase3AReport = Object.freeze({ buildReport, evidence, measurement, linkedReadings, labels, shapeName });
 })();
