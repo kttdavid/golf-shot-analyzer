@@ -515,6 +515,24 @@ test("Constrained geometry rejects circular inputs, mixed context and contradict
   }).status, "DEPENDENT_INPUTS");
 });
 
+test("Swing Direction derived from Club Path cannot reconstruct the missing Club Path", () => {
+  const derived = iron("a", {
+    attackAngle: attack(-4), swingPlane: degrees(60),
+    swingDirection: degrees(2, { provenance: "derived_by_app", dependsOn: ["clubPath"] }),
+  });
+  const reference = iron("b", { attackAngle: attack(-6), clubPath: path(1) });
+  const result = analyze({ shots: [derived, reference], geometryConstraints: [
+    { hold: "swingPlane", shotIds: ["a", "b"] },
+  ] });
+  const { readings, geometryBounds } = result.observations[0];
+  assert.equal(readings.clubPath, undefined);
+  for (const bounds of [geometryBounds, result.geometryConstraints[0]]) {
+    assert.equal(bounds.status, "DEPENDENT_INPUTS");
+    assert.equal(bounds.solutions.length, 0);
+    assert.ok(bounds.inputs[0].dependencies.fields.includes("clubPath"));
+  }
+});
+
 test("Lower upward velocity does not imply shorter measured carry", () => {
   const args = {
     shots: [shot("reference", { ...carryContext, carry: reading(215, "yd") }),

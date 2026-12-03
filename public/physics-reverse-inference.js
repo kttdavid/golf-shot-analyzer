@@ -572,7 +572,7 @@
     if (hand == null || clubPath == null && direction.value == null) {
       return { ...base, status: 'INSUFFICIENT_DATA' };
     }
-    const solved = ['attackAngle', 'swingDirection', 'swingPlane'].filter(field => shot.values[field] == null);
+    const solved = ['attackAngle', 'clubPath', 'swingDirection', 'swingPlane'].filter(field => shot.values[field] == null);
     if (geometryDependencyConflict(shot, inputs, solved)) return { ...base, status: 'DEPENDENT_INPUTS' };
     if (attackAngle == null) {
       const inverse = window.PhysicsSwingGeometry.fromClubPath({ handedness: shot.handedness,
