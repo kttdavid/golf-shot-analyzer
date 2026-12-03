@@ -62,50 +62,68 @@
     <h1 style="font-size:clamp(28px,5vw,40px)">Your game, <span>decoded</span></h1>
     <p id="session-context" class="session-context"></p>
   </div>
-  <section class="summary-section shots-summary">
+  <section class="report-section shots-summary" data-report-section="summary">
     <h2>Shots summary</h2>
-    <p id="sum"></p>
+    <div id="sum"></div>
   </section>
-  <p class="hint">💡 <b>New to golf data?</b> Tap any <span class="term" style="font-weight:700">underlined term</span> to see what it means in plain English.</p>
-  <div class="grid hide" id="kpis"></div>
-  <section class="summary-section">
+  <section class="report-section" data-report-section="strengths">
     <h2>What you do well</h2>
-    <div class="card summary-card strength-card" id="strong"></div>
+    <div id="strong"></div>
   </section>
-  <section class="summary-section">
-    <h2>What should I improve?</h2>
+  <section class="report-section" data-report-section="priorities">
+    <h2>What should you work on?</h2>
     <div id="weak"></div>
+    <div id="tie-choices" hidden></div>
+    <div id="report-transition" class="report-transition" hidden>
+      <b>Want to know how to improve?</b>
+      <p>Keep reading. Let's find out what's behind your ball flight.</p>
+      <span aria-hidden="true">↓</span>
+    </div>
   </section>
-  <section id="notable-section" class="hide">
-    <h2 style="margin-top:32px">Unusual miss</h2>
-    <p class="mut" style="margin:0 0 4px;font-size:16px">One shot that stands out from an otherwise stable pattern.</p>
-    <div id="notable"></div>
+  <section class="report-section" data-report-section="breakdown">
+    <h2>Let's break it down</h2>
+    <article class="card chart-panel">
+      <h3>Where your shots landed</h3>
+      <div class="chart-body"><div id="disp"></div></div>
+      <div id="landing-assessment"></div>
+    </article>
+    <article class="card chart-panel">
+      <h3>Your ball flight height</h3>
+      <div class="chart-body"><div id="flight"></div></div>
+      <div id="height-assessment"></div>
+    </article>
   </section>
-  <h2 style="margin-top:32px">Let’s break it down</h2>
-  
-  <div class="card"><h3>Where your shots landed</h3><div id="disp"></div><div id="landing-assessment"></div></div>
-  <div class="card"><h3>Your ball flight height</h3><div id="flight"></div><div id="height-assessment"></div></div>
-  <div class="card">
-    <h3>What may be causing your ball flight</h3>
-    <p class="mut factor-intro">See the evidence behind each practice priority.</p>
+  <section class="report-section" data-report-section="technical">
+    <h2>What may be causing your ball flight problems?</h2>
     <div id="bridge"></div>
-    <details id="other-measurements" class="more-impact hide"><summary>See other measurements</summary><div id="measurement-cards"></div></details>
-  </div>
-  
-  <div id="clubs" class="hide"></div>
-  
-  <div class="card" id="limits"><details class="lm">
-    <summary>How sure are we? <span class="mut" style="font-weight:400;font-size:14px">(tap to see)</span></summary>
-    <div id="report-confidence"></div>
+  </section>
+  <details id="other-measurements" class="card report-disclosure" data-report-section="measurements">
+    <summary><span>See other measurements</span></summary>
+    <div id="measurement-cards"></div>
     <details id="more-impact" class="more-impact"><summary>See official consistency checks</summary><div id="cons"></div></details>
-  </details></div>
-  <div class="card" id="recap"></div>
-  <div class="card"><details class="gl"><summary>Glossary: what do these numbers mean?</summary><dl id="gl-list"></dl></details></div>
+  </details>
+  <section class="report-section" id="limits" data-report-section="confidence">
+    <details class="card report-disclosure">
+      <summary>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z"/><path d="m8.5 12 2 2 5-5"/></svg>
+        <span>How sure are we?<small>Measurement coverage and limits</small></span>
+      </summary>
+      <div id="report-confidence"></div>
+    </details>
+  </section>
+  <section class="report-section recap-panel" id="recap" data-report-section="recap"></section>
+  <details id="glossary" class="card report-disclosure gl" data-report-section="glossary">
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1v15"/></svg>
+      <span>Glossary<small>Understand your golf data</small></span>
+    </summary>
+    <div id="gl-list"></div>
+  </details>
   <div class="bar"><button class="btn ghost" id="again">← Analyze new shots</button></div>
   <details class="csv-details hide" id="availc"><summary>CSV import details</summary><div id="avail"></div></details>
 </section>
 </main>
-<div id="sheet" class="hide"><div class="sb"><h3 id="sh-t"></h3><div id="sh-v"></div><p id="sh-d"></p><div class="tgt" id="sh-g"></div><button class="btn" id="sh-x">Got it</button></div></div>
+<div id="sheet" class="hide"><div class="sb" role="dialog" aria-modal="true" aria-labelledby="sh-t"><h3 id="sh-t"></h3><div id="sh-v"></div><p id="sh-d"></p><div class="tgt" id="sh-g"></div><button class="btn" id="sh-x">Got it</button></div></div>
 
 <script src="/i18n.js"></script>
 <script src="/shot-model.js"></script>
@@ -121,6 +139,7 @@
 <script src="/priority-csv.js"></script>
 <script src="/priority-session.js"></script>
 <script src="/analysis-report.js"></script>
+<script src="/player-report.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

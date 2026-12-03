@@ -170,7 +170,7 @@ $('go').onclick=async()=>{
     const model=window.GolfAnalysis.analyzeCsv(csvText);
     $('ltxt').textContent='Analyzing '+model.shotCount+' shots\u2026';
     await revealSteps(phase3aSteps());
-    drawAnalysis(model,model.duplicates);(window.LANG_GET&&LANG_GET()==='zh'?window.__zhDeco($('p2')):decorate($('p2')));show('p2');
+    show('p2');drawAnalysis(model,model.duplicates);
   }catch(e){
     show('p1');
     const m=$('err');m.textContent='Couldn’t analyze: '+(e&&e.message?e.message:'unknown error')+' Please try again.';m.classList.remove('hide');
@@ -576,21 +576,36 @@ function decorate(root){
     f.append(t.slice(last));n.replaceWith(f);
   });
 }
-function openTerm(k){
+let termTrigger=null;
+function closeTerm(){
+ $('sheet').classList.add('hide');
+ termTrigger?.focus();
+ termTrigger=null;
+}
+function openTerm(k,trigger){
   const g=(window.LANG_GET&&LANG_GET()==='zh'&&window.GLZ&&GLZ[k])||GL[k];if(!g)return;
   const zh=window.LANG_GET?.()==='zh';
   $('sh-t').textContent=g[0];$('sh-v').innerHTML=k==='apex'?apexVisual(zh):k==='carry'?carryVisual(zh):k==='carry side'?carrySideVisual(zh):k==='club path'?clubPathVisual(zh):k==='curve'?curveVisual(zh):k==='dynamic lie'?dynamicLieVisual(zh):viz(k);$('sh-d').textContent=g[1];$('sh-g').textContent=g[2]?((window.LANG_GET&&LANG_GET()==='zh'?'小提醒：':'Good to know: ')+g[2]):'';$('sh-g').style.display=g[2]?'':'none';
-  $('sheet').classList.remove('hide');
+  termTrigger=trigger;
+  $('sheet').classList.remove('hide');$('sh-x').focus?.();
   if(k==='club path')startClubPathPlayback($('sh-v'),$('sheet'));
   if(k==='apex')startApexPlayback($('sh-v'),$('sheet'));
   if(k==='carry'||k==='carry side')startLandingMeasurementPlayback($('sh-v'),$('sheet'));
   if(k==='curve')startLandingMeasurementPlayback($('sh-v'),$('sheet'),1300);
 }
 document.addEventListener('click',e=>{
-  const t=e.target.closest('.term');if(t&&t.dataset.k){openTerm(t.dataset.k);return}
-  if(e.target.id==='sheet'||e.target.id==='sh-x')$('sheet').classList.add('hide');
+  const t=e.target.closest('.term');if(t&&t.dataset.k){openTerm(t.dataset.k,t);return}
+  if(e.target.id==='sheet'||e.target.id==='sh-x')closeTerm();
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape')$('sheet').classList.add('hide')});
+document.addEventListener('keydown',e=>{
+  if(!$('sheet').classList.contains('hide')){
+    if(e.key==='Escape')closeTerm();
+    if(e.key==='Tab'){e.preventDefault();$('sh-x').focus();}
+  }
+  if(e.target?.matches?.('#disp circle[role="button"]')&&(e.key==='Enter'||e.key===' ')){
+    e.preventDefault();window.dtip(e.target.dataset.t);
+  }
+});
 
 const APEX={short:[[35,63],[40,80],[58,90],[75,100],[85,110],[95,120],[95,120]],long:[[23,51],[28,68],[46,78],[63,88],[73,98],[83,108],[83,108]],hyb:[[20,48],[25,65],[43,75],[60,85],[70,95],[80,105],[80,105]],drv:[[45,58],[45,58],[50,63],[60,73],[70,86],[87,100],[100,120]]};
 APEX.mid=APEX.short;APEX.wood=APEX.long;
@@ -1942,6 +1957,7 @@ function flightCards2(outcomesOnly=false){
       return {apex,carry,range,rating:apexClass(apex,range)};
     }).filter(p=>p.apex>0);
     if(!points.length)return '';
+    if(outcomesOnly)return '<div class="height-chart">'+(CALC.length>1?'<h4>'+esc(c.club)+'</h4>':'')+heightChart(points)+'</div>';
     const hs=points.map(p=>p.apex),m=avg(hs);
     const hr=outcomesOnly?null:BR.find(group=>group.club===c.club)?.rows.find(row=>row.dim==='Height');
     const ha=hr?.heightAssessment;
@@ -1977,16 +1993,46 @@ function avgInfo(n,c){if(!c||!c.means)return null;const M=c.means,f=x=>x==null?n
 
  else o.target=n==='Club speed'?'Average target depends on the player and club.':'Average target depends on the intended shot.';
  return o}
+function measurementFacts(official){
+ const facts=LAWS.map(([name,key,unit])=>[key,{name,unit,average:avgInfo(name,official),consistency:official.consistency[key]}]);
+ for(const [name,key,unit] of GEOMETRY){
+  const consistency=official.consistency[key],value=consistency.mean;
+  const txt=value==null?null:name==='Low point distance'
+   ?Math.abs(r1(value))+unit+(value>=0?' after the ball':' before the ball'):r1(value)+unit;
+  facts.push([key,{name,unit,average:txt==null?null:{...geometryAverageAssessment(name,official.club,value),txt},consistency}]);
+ }
+ return Object.fromEntries(facts);
+}
 function tile2(x){const i=x.lv==null?4:x.lv,p=[.97,.78,.65,.3,0][i],r=26,c=2*Math.PI*r,ti=LI[level]??2;
  const off=!!(x.av&&x.av.warn),jj=off&&i<2?3:i;let nx='';if(x.v!=null&&x.nx<x.lim&&i<2)nx=x.result.maxDeviation<=x.nx?'✓ already '+TNAME[ti+1]+' steady':'Next level: ±'+x.nx+x.u;
  const al=x.av&&x.av.position?'Average position:':'Average:';
  return'<div style="border:1.5px solid '+(off?LC[3]:i===2||i===3?LC[i]:'var(--line)')+';border-radius:14px;padding:12px 6px;text-align:center"><svg viewBox="0 0 64 64" width="64" height="64"><circle cx="32" cy="32" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="7"/><circle cx="32" cy="32" r="'+r+'" fill="none" stroke="'+LC[jj]+'" stroke-width="7" stroke-linecap="round" stroke-dasharray="'+(c*p)+' '+c+'" transform="rotate(-90 32 32)"/><text x="32" y="38" text-anchor="middle" font-size="18" font-weight="700" fill="'+LC[jj]+'">'+['✓','✓','!','!','–'][jj]+'</text></svg><div style="font-weight:600;font-size:14px;margin-top:4px">'+x.n+'</div>'+(x.av?'<div style="font-size:12px;margin-top:6px">'+al+' <b>'+x.av.txt+'</b></div>':'')+(x.av&&x.av.assessment?'<div style="font-size:12px;margin-top:3px;color:'+(off?LC[3]:'var(--acc)')+';font-weight:700">'+(off?'⚠ ':'')+x.av.assessment+'</div>':'')+(x.av&&x.av.target?'<div class="mut" style="font-size:11px;margin-top:3px">'+x.av.target+'</div>':'')+(x.v!=null?'<div style="font-size:12px;margin-top:7px">Consistency: <b>±'+consistencyDeviation(x.result)+x.u+'</b></div>':'')+'<div style="font-size:12px;font-weight:600;color:'+LC[i]+'">'+(x.av&&x.v==null?'More readings needed to rate consistency':'Consistency rating: '+LT[i])+'</div>'+(x.v!=null?'<div class="mut" style="font-size:12px;margin-top:3px">Consistency goal: within ±'+x.lim+x.u+'</div>':'')+(nx?'<div style="font-size:12px;margin-top:4px;color:var(--acc);font-weight:600">'+nx+'</div>':'')+'</div>'}
-function drawCons5(el=$('cons'),box=el.parentElement){const ti=LI[level]??2;
+function reportTile(x){
+ const rating=x.lv??4,overall=x.av?.warn?3:rating;
+ const r=26,c=2*Math.PI*r,p=[.97,.78,.65,.3,0][rating];
+ const next=x.v!=null&&x.nx<x.lim&&rating<2
+  ?x.result.maxDeviation<=x.nx?'✓ already '+TNAME[(LI[level]??2)+1]+' steady':'Next level: ±'+x.nx+x.u:'';
+ return '<article class="measure-tile" data-overall="'+['good','good','fair','attention','neutral'][overall]+'">'
+  +'<svg aria-hidden="true" viewBox="0 0 64 64"><circle cx="32" cy="32" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="7"/>'
+  +'<circle cx="32" cy="32" r="'+r+'" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-dasharray="'+(c*p)+' '+c+'" transform="rotate(-90 32 32)"/>'
+  +'<text x="32" y="39" text-anchor="middle" font-size="19" font-weight="700" fill="currentColor">'+['✓','✓','!','!','–'][overall]+'</text></svg>'
+  +'<h5>'+x.n+'</h5><div class="measure-average">'
+  +(x.av?'<p>'+(x.av.position?'Average position:':'Average:')+' <b>'+x.av.txt+'</b></p>'
+   +(x.av.assessment?'<p class="'+(x.av.warn?'measure-warn':'measure-good')+'">'+(x.av.warn?'⚠ ':'')+x.av.assessment+'</p>':'')
+   +(x.av.target?'<p class="mut">'+x.av.target+'</p>':''):'<p class="mut">Average unavailable.</p>')
+  +'</div><div class="measure-consistency">'
+  +(x.v!=null?'<p>Consistency: <b>±'+consistencyDeviation(x.result)+x.u+'</b></p>':'')
+  +'<p class="'+['measure-good','measure-good','measure-fair','measure-warn','mut'][rating]+'">'
+  +(x.v==null?'More readings needed to rate consistency':'Consistency rating: '+LT[rating])+'</p>'
+  +(x.v!=null?'<p class="mut">Consistency goal: within ±'+x.lim+x.u+'</p>':'')
+  +(next?'<p class="measure-good">'+next+'</p>':'')+'</div></article>';
+}
+function drawCons5(el=$('cons'),box=el.parentElement,report=false){const ti=LI[level]??2;
  const L=LAWS.map(([n,key,u])=>{
   const match=worstConsistency(key),result=match?.result,lv=consistencyRating(result);
   return {n,u,result,v:lv==null?null:result.maxDeviation,av:avgInfo(n,match?.group),lim:result?.tolerance,nx:TIER[CONSISTENCY_FIELDS[key][1]][ti+1],lv};
  });
- if(L.every(x=>x.v==null&&!x.av)&&!GEOMETRY.some(([,key])=>worstConsistency(key))){box.classList.add('hide');return}
+ if(!report&&L.every(x=>x.v==null&&!x.av)&&!GEOMETRY.some(([,key])=>worstConsistency(key))){box.classList.add('hide');return}
  box.classList.remove('hide');
  const geo=GEOMETRY.flatMap(([n,key,u])=>{
   const match=worstConsistency(key);
@@ -1995,8 +2041,8 @@ function drawCons5(el=$('cons'),box=el.parentElement){const ti=LI[level]??2;
   return [{n,result,lv:lv??4,v:lv==null?null:result.maxDeviation,av,position:geometryAverageAssessment(n,group.club,av),lim:result.tolerance,u}];
  });
  const GR=[['Horizontal strike spot','Vertical strike spot','Club speed'],['Face angle','Club path','Face to path'],['Dynamic loft','Attack angle','Spin loft']];
- const showGeo=L.every(tile=>!tile.av)||geo.some(g=>g.position?.warn||g.lv===2||g.lv===3)||L.some(x=>x.lv>=2)||BR.some(b=>b.rows.some(r=>r.consistency.status==='FAIL'));
- el.innerHTML=GR.map(g=>{const t=g.map(n=>L.find(x=>x.n===n)).filter(Boolean);return t.length?'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px">'+t.map(tile2).join('')+'</div>':''}).join('')+'<p class="mut" style="font-size:13px;margin:12px 0 0"><b>Mean ± Tolerance</b><br>The ± number is your biggest miss from your own average, so smaller is steadier. Average shows where you are on average: steady is only good if the average is in the right place.'+(CALC.length>1?' With several clubs, it shows your least steady club.':'')+'</p><details style="margin-top:6px"><summary class="mut" style="font-size:13px;cursor:pointer">What do these mean?</summary><p class="mut" style="font-size:13px;margin:6px 0 0">± is how far your worst shot sits from your average. Limit is what players at your level stay within. Next level is the number to reach to move up. Face to path = face angle minus club path, and spin loft = dynamic loft minus attack angle. They can wobble even when face and path look steady, which moves your landing spot side to side.</p></details>'+(showGeo&&geo.length?'<p style="margin:18px 0 4px;font-weight:600">Swing geometry: possible causes</p><div>'+geo.map(pill).join('')+'</div><p class="mut" style="font-size:13px;margin:6px 0 0">Position references guide the next check; only a measured low-point position is marked as a direct problem.</p>':'')}
+ const showGeo=report||L.every(tile=>!tile.av)||geo.some(g=>g.position?.warn||g.lv===2||g.lv===3)||L.some(x=>x.lv>=2)||BR.some(b=>b.rows.some(r=>r.consistency.status==='FAIL'));
+ el.innerHTML=GR.map((g,i)=>{const t=g.map(n=>L.find(x=>x.n===n)).filter(Boolean);if(report)return '<section class="measure-group"><h4>'+['Contact & speed','Horizontal delivery','Vertical delivery'][i]+'</h4><div class="measure-row">'+t.map(reportTile).join('')+'</div></section>';return t.length?'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px">'+t.map(tile2).join('')+'</div>':''}).join('')+'<p class="mut" style="font-size:13px;margin:12px 0 0"><b>Mean ± Tolerance</b><br>The ± number is your biggest miss from your own average, so smaller is steadier. Average shows where you are on average: steady is only good if the average is in the right place.'+(CALC.length>1?' With several clubs, it shows your least steady club.':'')+'</p><details style="margin-top:6px"><summary class="mut" style="font-size:13px;cursor:pointer">What do these mean?</summary><p class="mut" style="font-size:13px;margin:6px 0 0">± is how far your worst shot sits from your average. Limit is what players at your level stay within. Next level is the number to reach to move up. Face to path = face angle minus club path, and spin loft = dynamic loft minus attack angle. They can wobble even when face and path look steady, which moves your landing spot side to side.</p></details>'+(showGeo&&geo.length?'<p style="margin:18px 0 4px;font-weight:600">'+(report?'Swing geometry measurements':'Swing geometry: possible causes')+'</p><div>'+geo.map(pill).join('')+'</div><p class="mut" style="font-size:13px;margin:6px 0 0">Position references guide the next check; only a measured low-point position is marked as a direct problem.</p>':'')}
 let planT=null;
 function startPlan(){const P=phase3aSteps();let i=0;
  const tick=()=>{if($('load').classList.contains('hide')){clearInterval(planT);return}$('steps').innerHTML=P.slice(0,i+1).map((r,j)=>stepRow(r[0],r[1],j<i)).join('');if(i<P.length-1)i++};
@@ -2007,7 +2053,7 @@ function drawDisp2(outcomesOnly=false){const el=$('disp'),box=el.parentElement;
  const P=SHOTS.flatMap(shot=>{
   const {status,carry:c,offset:o}=evaluateShotAccuracy(shot);
   if(status==='insufficient_data')return [];
-  return [{c,o,onTarget:status==='on_target',shape:classifyShotPattern(shot).shape,k:String(shot.club||'').trim()}];
+  return [{c,o,onTarget:status==='on_target',shotNo:shot.shot_no,shape:classifyShotPattern(shot).shape,k:String(shot.club||'').trim()}];
  });
  if(P.length<2){const d0=BR.some(b=>b.rows.some(r=>r.dim==='Landing'&&r.distOnly))?rowsFor(['Landing'],'What your shots are telling us'):'';if(d0){box.classList.remove('hide');el.innerHTML=d0}else box.classList.add('hide');return}
  box.classList.remove('hide');
@@ -2016,17 +2062,17 @@ function drawDisp2(outcomesOnly=false){const el=$('disp'),box=el.parentElement;
  const W=320,H=300,pad=28,avgC=avg(P.map(p=>p.c)),w=fraction*avgC,maxC=Math.max(...P.map(p=>p.c)),minC=Math.min(...P.map(p=>p.c));
  const y0=Math.max(0,minC*0.85),y1=maxC*1.08,mx=Math.max(Math.max(...P.map(p=>Math.abs(p.o)))*1.15,fraction*y1*1.4);
  const X=o=>W/2+o/mx*(W/2-pad),Y=c=>H-pad-(c-y0)/(y1-y0)*(H-2*pad);
- let s='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;max-width:420px;display:block;margin:auto;overflow:visible" role="img" aria-label="Shot landing positions"><polygon points="'+X(-fraction*y0)+','+Y(y0)+' '+X(-fraction*y1)+','+Y(y1)+' '+X(fraction*y1)+','+Y(y1)+' '+X(fraction*y0)+','+Y(y0)+'" fill="var(--acc)" fill-opacity=".16"/><line x1="'+X(0)+'" y1="18" x2="'+X(0)+'" y2="'+(H-pad/2)+'" stroke="var(--mut)" stroke-dasharray="4 4"/><text x="'+X(0)+'" y="12" text-anchor="middle" font-size="11" fill="var(--mut)">Target line</text>';
+ let s='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;max-width:420px;display:block;margin:auto;overflow:visible" role="'+(outcomesOnly?'group':'img')+'" aria-label="Shot landing positions"><polygon points="'+X(-fraction*y0)+','+Y(y0)+' '+X(-fraction*y1)+','+Y(y1)+' '+X(fraction*y1)+','+Y(y1)+' '+X(fraction*y0)+','+Y(y0)+'" fill="var(--acc)" fill-opacity=".16"/><line x1="'+X(0)+'" y1="18" x2="'+X(0)+'" y2="'+(H-pad/2)+'" stroke="var(--mut)" stroke-dasharray="4 4"/><text x="'+X(0)+'" y="12" text-anchor="middle" font-size="11" fill="var(--mut)">Target line</text>';
  let ellipse=false;if(P.length>=4&&new Set(P.map(p=>p.k)).size===1){const px=P.map(p=>X(hand==='left'?-p.o:p.o)),py=P.map(p=>Y(p.c)),n=P.length,mxp=avg(px),myp=avg(py);let sxx=0,syy=0,sxy=0;for(let i=0;i<n;i++){const dx=px[i]-mxp,dy=py[i]-myp;sxx+=dx*dx;syy+=dy*dy;sxy+=dx*dy}sxx/=n-1;syy/=n-1;sxy/=n-1;const tr=sxx+syy,dt=sxx*syy-sxy*sxy,disc=Math.sqrt(Math.max(0,tr*tr/4-dt)),l1=tr/2+disc,l2=tr/2-disc;if(l2>1e-6){const K=1.04*Math.sqrt(Math.max(...px.map((x,i)=>{const dx=x-mxp,dy=py[i]-myp;return(syy*dx*dx-2*sxy*dx*dy+sxx*dy*dy)/dt}))),ang=0.5*Math.atan2(2*sxy,sxx-syy)*180/Math.PI;ellipse=true;s+='<ellipse cx="'+mxp.toFixed(1)+'" cy="'+myp.toFixed(1)+'" rx="'+(K*Math.sqrt(l1)).toFixed(1)+'" ry="'+(K*Math.sqrt(l2)).toFixed(1)+'" transform="rotate('+ang.toFixed(1)+' '+mxp.toFixed(1)+' '+myp.toFixed(1)+')" fill="var(--acc)" fill-opacity=".07" stroke="var(--acc)" stroke-width="2"/>'}}
  let good=0;
  for(const p of P){
   if(p.onTarget)good++;
   const offset=p.o===0?'on the target line':Math.round(Math.abs(p.o))+' yd '+(p.o>0?R:Lf)+' of target';
-  const tip=(p.shape||'Shape unavailable')+'. '+(p.onTarget?'On target':'Outside target')+'. Carry '+Math.round(p.c)+' yd, '+offset+'.';
-  s+='<circle cx="'+X(hand==='left'?-p.o:p.o)+'" cy="'+Y(p.c)+'" r="6" fill="var('+(p.onTarget?'--acc':'--warn')+')" fill-opacity=".85" style="cursor:pointer" data-t="'+tip+'" onclick="dtip(this.dataset.t)" onmouseenter="dtip(this.dataset.t)"><title>'+tip+'</title></circle>';
+  const tip=(outcomesOnly?'Shot '+p.shotNo+' · ':'')+(p.shape||'Shape unavailable')+'. '+(p.onTarget?'On target':'Outside target')+'. Carry '+Math.round(p.c)+' yd, '+offset+'.';
+  s+='<circle cx="'+X(hand==='left'?-p.o:p.o)+'" cy="'+Y(p.c)+'" r="6" fill="var('+(p.onTarget?'--acc':'--warn')+')" fill-opacity=".85" style="cursor:pointer" data-t="'+esc(tip)+'" role="button" tabindex="0" aria-label="'+esc(tip)+'" onclick="dtip(this.dataset.t)" onfocus="dtip(this.dataset.t)" onmouseenter="dtip(this.dataset.t)"><title>'+tip+'</title></circle>';
  }
  s+='</svg>';
- el.innerHTML='<p style="text-align:center;font-size:18px;font-weight:700;margin:0 0 8px;color:var(--acc)">'+good+' of '+P.length+' shots landed on target</p>'+s+'<p class="mut" style="text-align:center;margin:8px 0 0"><span style="color:var(--acc)">\u25cf</span> on target '+good+' &nbsp; <span style="color:var(--warn)">\u25cf</span> missed '+(P.length-good)+'</p><p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:14px;height:10px;background:var(--acc);opacity:.3;vertical-align:middle;border-radius:2px"></span> Shaded zone = plus or minus 5% of the carry distance of each shot, so it gets wider the farther the ball flies (about \u00b1'+(w).toFixed(1)+' yd at your average carry of '+Math.round(avgC)+' yd)</p>'+(ellipse?'<p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:16px;height:10px;border:2px solid var(--acc);border-radius:50%;vertical-align:middle"></span> Oval = the area that holds all of your shots. The smaller the oval, the tighter your group.</p>':'')+'<p id="dtip" style="text-align:center;font-size:14px;min-height:42px;margin:8px 0 0">Hover over or tap a dot to see what kind of shot it was.</p>'+(outcomesOnly?'':rowsFor(['Direction','Curve','Landing'],'What your shots are telling us'))}
+ el.innerHTML='<p style="text-align:center;font-size:18px;font-weight:700;margin:0 0 8px;color:var(--acc)">'+good+' of '+P.length+' shots landed on target</p>'+s+'<p class="mut" style="text-align:center;margin:8px 0 0"><span style="color:var(--acc)">\u25cf</span> on target '+good+' &nbsp; <span style="color:var(--warn)">\u25cf</span> missed '+(P.length-good)+'</p><p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:14px;height:10px;background:var(--acc);opacity:.3;vertical-align:middle;border-radius:2px"></span> Shaded zone = plus or minus 5% of the carry distance of each shot, so it gets wider the farther the ball flies (about \u00b1'+(w).toFixed(1)+' yd at your average carry of '+Math.round(avgC)+' yd)</p>'+(ellipse?'<p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:16px;height:10px;border:2px solid var(--acc);border-radius:50%;vertical-align:middle"></span> Oval = the area that holds all of your shots. The smaller the oval, the tighter your group.</p>':'')+'<p id="dtip" aria-live="polite" style="text-align:center;font-size:14px;min-height:42px;margin:8px 0 0">'+(outcomesOnly?'Tap any shot to view its measurements.':'Hover over or tap a dot to see what kind of shot it was.')+'</p>'+(outcomesOnly?'':rowsFor(['Direction','Curve','Landing'],'What your shots are telling us'))}
 function outcomeSettings(){
  return {
   minimum:CONSISTENCY_RULES.minimum,heightMinimum:CONSISTENCY_RULES.heightMinimum,
@@ -2077,7 +2123,8 @@ function analyzeCsvReport(text){
   clubs,decision:assessed,settings,handedness:hand,clubCategoryFor:radCat,phase3bContexts:phase3bContexts(clubs),
  });
  return window.AnalysisReport.build({
-  assessed,decision,clubs,duplicates,shotCount:shots.length,readingFlags,
+  assessed,decision,clubs,duplicates,shotCount:shots.length,readingFlags,landingPassRate:ACCURACY_LIMITS.passRate,
+  measurements:Object.fromEntries(clubs.map(({official})=>[official.club,measurementFacts(official)])),
   context:{handedness:hand,level,selectedClub:club,intent:settings.intent},
  });
 }
@@ -2089,70 +2136,30 @@ function phase3aSteps(){
   ['Checking what repeats','One-sided misses, two-sided misses and shot-to-shot changes']];
 }
 function drawAnalysis(model,duplicates=0){
- const paired=copy=>reportCopyHtml(copy.en,copy.zh);
- const list=items=>items.length?'<ul>'+items.map(item=>'<li>'+paired(item)+'</li>').join('')+'</ul>':'';
- const multi=model.clubs.length>1;
- const clubHeading=name=>multi?'<h4>'+esc(name)+'</h4>':'';
  drawAvail();drawDisp2(true);flightCards2(true);
- drawCons5($('measurement-cards'),$('other-measurements'));
- $('session-context').textContent=(multi?'Your clubs':model.clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
- $('sum').innerHTML=model.clubs.map(group=>clubHeading(group.club)+paired(group.summary)).join(multi?'<br>':'');
- $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.strengths??[
-    ...(group.landingPassed?[group.landing]:[]),
-  ...group.metGoals,
- ])).join('')||paired({en:'See the landing and height charts below.',zh:'請參閱下方的落點及彈道高度圖。'});
- const playerFocus=card=>card.player.recommendations.length
-  ?'<h4>'+paired({en:'Recommended impact factors',zh:'建議改善的擊球因素'})+'</h4>'
-   +card.player.recommendations.map(item=>'<div class="player-focus"><b>'+paired(item.direction)
-    +'</b><p>'+paired(item.reason)+'</p><p class="mut">'+paired(item.objective)+'</p></div>').join('')
-   +(card.player.caveat?'<p class="mut">'+paired(card.player.caveat)+'</p>':'')
-  :'<p class="mut">'+(card.player.fallbackLabel?'<b>'+paired(card.player.fallbackLabel)+'</b> ':'')
-   +paired(card.player.fallback)+'</p>';
- $('weak').innerHTML=model.cards.length?model.cards.map(card=>
-  '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
-  +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
-  +playerFocus(card)+'</div>').join('')
-  :'<div class="card summary-card"><h3>'+paired(model.selectionMessage??{en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
- const unusual=model.clubs.flatMap(group=>group.isolated);
- $('notable-section').classList.toggle('hide',!unusual.length);
- $('notable').innerHTML=list(unusual);
- $('landing-assessment').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
-  group.landing,group.flight,group.shapeGoal,group.shapesLine,
- ].filter(Boolean))).join('');
- $('height-assessment').innerHTML=model.clubs.filter(group=>group.heightGoal)
-  .map(group=>clubHeading(group.club)+list([group.heightGoal])).join('');
-
- $('bridge').innerHTML=model.cards.length?model.cards.map((card,index)=>
-  '<div class="factor-card"><p class="factor-priority">'+paired(card.rank===null
-   ?{en:'Improvement priority',zh:'改善重點'}:{en:'Priority '+(card.rank??index+1),zh:'優先重點 '+(card.rank??index+1)})+'</p>'
-  +clubHeading(card.club)+'<h4>'+paired(card.title)+'</h4>'
-  +list(card.supporting)+list(card.impactDetails)
-  +'<details class="more-impact"><summary>'+paired({en:'Technical analysis',zh:'技術分析'})+'</summary>'
-  +'<p class="notable-note">'+paired(card.impact)+'</p>'+list(card.impactNotes)+'</details></div>').join('')
-  :'<p class="mut">'+paired(model.selectionMessage??{en:'The practice list is clear. See other measurements for the detailed readings.',
-   zh:'這次沒有列出優先練習項目。可展開其他量測查看詳細數據。'})+'</p>';
-
- $('cons').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.checks)).join('');
- const dataNotes=[
-  {en:'Based on '+SHOTS.length+' shots.',zh:'以 '+SHOTS.length+' 球為基礎。'},
-  ...(duplicates?[{en:'Duplicate shot rows removed: '+duplicates+'.',zh:'已移除 '+duplicates+' 筆重複球資料。'}]:[]),
-  ...readingFlags.map(flag=>({
-   en:'Shot '+flag.shot+' had a suspect club-speed reading. It still counts toward official club-speed consistency.',
-   zh:'第 '+flag.shot+' 球的桿頭速度讀值可疑，仍納入正式的桿頭速度穩定度計算。',
-  })),
- ];
- $('report-confidence').innerHTML=list(dataNotes)+model.clubs.map(group=>clubHeading(group.club)
-  +list([group.landing,group.flight,group.shapeGoal,group.heightGoal,group.shapesLine,...group.extra].filter(Boolean))).join('');
- const focusList=model.cards.some(card=>card.rank===null)?'ul':'ol';
- $('recap').innerHTML=model.cards.length
-  ?'<h3>'+paired({en:'Your next-session focus',zh:'下次練習重點'})+'</h3><'+focusList+' class="focus-list">'
-    +model.cards.map(card=>'<li><b class="focus-goal">'+paired(card.title)+'</b></li>').join('')+'</'+focusList+'>'
-  :'<h3>'+paired({en:'Your focus',zh:'你的練習重點'})+'</h3><p class="mut">'
-    +paired(model.selectionMessage??{en:'Keep this pattern as your baseline and check it again after your next practice.',
-      zh:'把這次的球路當作基準，下次練習後再比較。'})+'</p>';
+ drawCons5($('measurement-cards'),$('other-measurements'),true);
+ $('other-measurements').open=false;
+ $('more-impact').open=false;
+ $('limits').querySelectorAll('details').forEach(detail=>detail.open=false);
+ $('glossary').open=false;
+ $('session-context').textContent=(model.clubs.length>1?'Your clubs':model.clubs[0]?.club||'Your club')
+  +' · '+model.shotCount+' shots · '+reportModeLabel();
+ window.PlayerReport.render(model,{get:$,copy:reportCopyHtml,esc,duplicates,
+  decorate:()=>window.LANG_GET?.()==='zh'?window.__zhDeco($('p2')):decorate($('p2'))});
 }
 function drawFlight(actions){drawAvail();drawDisp2();flightCards2();drawBridge(actions);drawCons5()}
 
 document.querySelectorAll('.lv button').forEach(b=>b.onclick=()=>{level=b.dataset.l;document.querySelectorAll('.lv button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));render()});
-$('gl-list').innerHTML=Object.keys(GL).sort((a,b)=>GL[a][0].localeCompare(GL[b][0])).map(k=>`<button class="term" data-k="${k}" style="margin:6px 16px 6px 0;font-size:15px">${esc(GL[k][0])}</button>`).join('');
+const glossaryGroups=[
+ ['Ball flight', /^(carry|carry side|apex|height|launch|spin axis|spin rate|curve|landing|offline|total|push|pull|draw|fade|hook|slice)/],
+ ['Impact factors', /^(club path|club speed|face|attack angle|dynamic loft|dynamic lie|strike|smash|spin loft|impact|ball speed|centered)/],
+ ['Swing geometry', /^(swing|low point)/],
+ ['Understanding results', /./],
+];
+const glossaryKeys=new Set(Object.keys(GL).sort((a,b)=>GL[a][0].localeCompare(GL[b][0])));
+$('gl-list').innerHTML=glossaryGroups.map(([title,match])=>{
+ const keys=[...glossaryKeys].filter(key=>match.test(key));
+ keys.forEach(key=>glossaryKeys.delete(key));
+ return keys.length?'<section><h4>'+title+'</h4>'+keys.map(k=>'<button class="term" type="button" data-k="'+k+'">'+esc(GL[k][0])+'</button>').join('')+'</section>':'';
+}).join('');
 render();

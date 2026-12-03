@@ -77,8 +77,71 @@
   function phase3bEvidence(decision) {
     return window.Phase3B.evaluate(decision, phase3bContexts(outcomeInputs()));
   }
+function drawLegacyPhase3A(model,duplicates=0){
+ const paired=copy=>reportCopyHtml(copy.en,copy.zh);
+ const list=items=>items.length?'<ul>'+items.map(item=>'<li>'+paired(item)+'</li>').join('')+'</ul>':'';
+ const multi=model.clubs.length>1;
+ const clubHeading=name=>multi?'<h4>'+esc(name)+'</h4>':'';
+ drawAvail();drawDisp2(true);flightCards2(true);
+ drawCons5($('measurement-cards'),$('other-measurements'));
+ $('session-context').textContent=(multi?'Your clubs':model.clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
+ $('sum').innerHTML=model.clubs.map(group=>clubHeading(group.club)+paired(group.summary)).join(multi?'<br>':'');
+ $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.strengths??[
+    ...(group.landingPassed?[group.landing]:[]),
+  ...group.metGoals,
+ ])).join('')||paired({en:'See the landing and height charts below.',zh:'請參閱下方的落點及彈道高度圖。'});
+ const playerFocus=card=>card.player.recommendations.length
+  ?'<h4>'+paired({en:'Recommended impact factors',zh:'建議改善的擊球因素'})+'</h4>'
+   +card.player.recommendations.map(item=>'<div class="player-focus"><b>'+paired(item.direction)
+    +'</b><p>'+paired(item.reason)+'</p><p class="mut">'+paired(item.objective)+'</p></div>').join('')
+   +(card.player.caveat?'<p class="mut">'+paired(card.player.caveat)+'</p>':'')
+  :'<p class="mut">'+(card.player.fallbackLabel?'<b>'+paired(card.player.fallbackLabel)+'</b> ':'')
+   +paired(card.player.fallback)+'</p>';
+ $('weak').innerHTML=model.cards.length?model.cards.map(card=>
+  '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
+  +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
+  +playerFocus(card)+'</div>').join('')
+  :'<div class="card summary-card"><h3>'+paired(model.selectionMessage??{en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
+ const unusual=model.clubs.flatMap(group=>group.isolated);
+ $('notable-section').classList.toggle('hide',!unusual.length);
+ $('notable').innerHTML=list(unusual);
+ $('landing-assessment').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
+  group.landing,group.flight,group.shapeGoal,group.shapesLine,
+ ].filter(Boolean))).join('');
+ $('height-assessment').innerHTML=model.clubs.filter(group=>group.heightGoal)
+  .map(group=>clubHeading(group.club)+list([group.heightGoal])).join('');
+
+ $('bridge').innerHTML=model.cards.length?model.cards.map((card,index)=>
+  '<div class="factor-card"><p class="factor-priority">'+paired(card.rank===null
+   ?{en:'Improvement priority',zh:'改善重點'}:{en:'Priority '+(card.rank??index+1),zh:'優先重點 '+(card.rank??index+1)})+'</p>'
+  +clubHeading(card.club)+'<h4>'+paired(card.title)+'</h4>'
+  +list(card.supporting)+list(card.impactDetails)
+  +'<details class="more-impact"><summary>'+paired({en:'Technical analysis',zh:'技術分析'})+'</summary>'
+  +'<p class="notable-note">'+paired(card.impact)+'</p>'+list(card.impactNotes)+'</details></div>').join('')
+  :'<p class="mut">'+paired(model.selectionMessage??{en:'The practice list is clear. See other measurements for the detailed readings.',
+   zh:'這次沒有列出優先練習項目。可展開其他量測查看詳細數據。'})+'</p>';
+
+ $('cons').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.checks)).join('');
+ const dataNotes=[
+  {en:'Based on '+SHOTS.length+' shots.',zh:'以 '+SHOTS.length+' 球為基礎。'},
+  ...(duplicates?[{en:'Duplicate shot rows removed: '+duplicates+'.',zh:'已移除 '+duplicates+' 筆重複球資料。'}]:[]),
+  ...readingFlags.map(flag=>({
+   en:'Shot '+flag.shot+' had a suspect club-speed reading. It still counts toward official club-speed consistency.',
+   zh:'第 '+flag.shot+' 球的桿頭速度讀值可疑，仍納入正式的桿頭速度穩定度計算。',
+  })),
+ ];
+ $('report-confidence').innerHTML=list(dataNotes)+model.clubs.map(group=>clubHeading(group.club)
+  +list([group.landing,group.flight,group.shapeGoal,group.heightGoal,group.shapesLine,...group.extra].filter(Boolean))).join('');
+ const focusList=model.cards.some(card=>card.rank===null)?'ul':'ol';
+ $('recap').innerHTML=model.cards.length
+  ?'<h3>'+paired({en:'Your next-session focus',zh:'下次練習重點'})+'</h3><'+focusList+' class="focus-list">'
+    +model.cards.map(card=>'<li><b class="focus-goal">'+paired(card.title)+'</b></li>').join('')+'</'+focusList+'>'
+  :'<h3>'+paired({en:'Your focus',zh:'你的練習重點'})+'</h3><p class="mut">'
+    +paired(model.selectionMessage??{en:'Keep this pattern as your baseline and check it again after your next practice.',
+      zh:'把這次的球路當作基準，下次練習後再比較。'})+'</p>';
+}
   function drawPhase3A(decision, duplicates = 0) {
-    drawAnalysis(window.Phase3AReport.buildReport(decision, hand, phase3bEvidence(decision)), duplicates);
+    drawLegacyPhase3A(window.Phase3AReport.buildReport(decision, hand, phase3bEvidence(decision)), duplicates);
   }
   globalThis.phase3aDecision = phase3aDecision;
   globalThis.phase3bEvidence = phase3bEvidence;
