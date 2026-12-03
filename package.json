@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node dev.js",
     "test": "node scripts/test-diagnosis.mjs",
-    "test:physics": "node --test scripts/test-physics-dplane.mjs scripts/test-physics-swing-geometry.mjs scripts/test-physics-residuals.mjs",
+    "test:physics": "node --test scripts/test-physics-dplane.mjs scripts/test-physics-swing-geometry.mjs scripts/test-physics-residuals.mjs scripts/test-physics-reverse-inference.mjs",
     "build": "node scripts/build-site.mjs",
     "validate": "node scripts/validate-site.mjs",
     "check": "npm run test:physics && npm run build && npm run validate"
