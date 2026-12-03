@@ -38,6 +38,7 @@ vm.runInContext(shotModel, context);
 for (const filename of ["phase3a.js", "phase3b.js", "phase3a-report.js"]) {
   vm.runInContext(await readFile(new URL("../public/" + filename, import.meta.url), "utf8"), context);
 }
+vm.runInContext(await readFile(new URL("./fixtures/phase3a-legacy-selection.js", import.meta.url), "utf8"), context);
 vm.runInContext(`${app}
 mode='specific';traj='mid';shape=null;level='mid';hand='right';
 const testRows=parseCsv(TEST_CSV);knowledge(testRows);globalThis.RESULT1=deterministicReport();globalThis.RESULT2=deterministicReport();globalThis.CALC1=CALC[0];globalThis.HINFO=avgInfo('Horizontal strike spot',CALC[0]);globalThis.VINFO=avgInfo('Vertical strike spot',CALC[0]);

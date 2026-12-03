@@ -273,7 +273,7 @@ const fromCsv = runInNewContext(`(csv, options) => {
   shape = options.shape ?? null; traj = options.height ?? null; mode = shape || traj ? 'specific' : 'normal';
   const imported = window.PriorityCsv.prepareCsv(csv, { parseCsv, prepareShots, csvField });
   knowledge(imported.shots, { outcomesOnly: true });
-  const clubs = outcomeInputs(), decision = phase3aDecision();
+  const clubs = outcomeInputs(), decision = window.Phase3A.assess(clubs, outcomeSettings());
   const settings = { carryFraction: CONSISTENCY_RULES.carryFraction, landingFraction: ACCURACY_LIMITS.landingFraction,
     intent: { shape, height: { low: 'low', mid: 'medium', high: 'high' }[traj] } };
   const phase3bContexts = clubs.map(({ official, rows }) => ({

@@ -95,11 +95,11 @@
         const observation = observations.find(item => item.id === id);
         const formal = decision.findings.filter(item => item.club === club && item.dimension === dimension);
         const formalTypes = precedence.filter(type => formal.some(item => item.type === type));
-        const common = { id, domain: dimensions[dimension], type: formalTypes[0] ?? null, formalTypes,
+        const common = { id, club, domain: dimensions[dimension], type: formalTypes[0] ?? null, formalTypes,
           assessment, observation, intentionRelevant: observation?.explicitGoal === true };
         if (dimension === 'carry' || dimension === 'landing') {
           const series = distanceSeries(dimension, rows, assessment ?? {}, settings.carryFraction, settings.landingFraction);
-          assessmentCoverage.push({ id, assessment, status: series.assessed ? 'ASSESSED' : 'INSUFFICIENT_DATA',
+          assessmentCoverage.push({ id, club, domain: common.domain, assessment, status: series.assessed ? 'ASSESSED' : 'INSUFFICIENT_DATA',
             evaluable: series.readings.length, minimum: series.minimum });
           if (!series.assessed) continue;
           const affected = series.entries.filter(entry => entry.ratio > 1);
@@ -121,7 +121,7 @@
         }
         if (!assessment || assessment.status === 'not_requested') continue;
         const insufficient = ['insufficient_data', 'INSUFFICIENT_DATA', 'ANGULAR_ONLY'].includes(assessment.status);
-        assessmentCoverage.push({ id, assessment, status: insufficient ? 'INSUFFICIENT_DATA' : 'ASSESSED' });
+        assessmentCoverage.push({ id, club, domain: common.domain, assessment, status: insufficient ? 'INSUFFICIENT_DATA' : 'ASSESSED' });
         if (assessment.status === 'mismatch' || assessment.status === 'MEANINGFUL_VARIATION'
           || dimension === 'height' && observation?.eligibleForPriority) {
           const shotIds = observation?.shotIds ?? (assessment.missIndices ?? []).map(index => rows[index]?.id).filter(Boolean);
