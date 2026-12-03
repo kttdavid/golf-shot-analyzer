@@ -87,7 +87,7 @@ function importEvidenceMetadata(raw) {
  }));
  return {evidenceUntrusted:[...new Set(untrusted)].filter(field=>SHOT_FIELDS.includes(field)).sort(),faceReference,evidenceSteps};
 }
-function parseCsv(text){
+function parseCsv(text,annotate){
   const lines=String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(lines.length<2)throw new Error('The CSV needs a header row and at least one shot.');
   const mapped=csvLine(lines[0]).map(csvKey).map(csvField),rows=[];
   for(let n=1;n<lines.length;n++){
@@ -107,7 +107,10 @@ function parseCsv(text){
     for(const field of ['carry','apex','club_speed','ball_speed','smash']){
       if(shot[field]!=null&&shot[field]<=0)shot[field]=null;
     }
-    if(SHOT_FIELDS.filter(field=>shot[field]!=null).length>=3)rows.push(shot);
+    if(SHOT_FIELDS.filter(field=>shot[field]!=null).length>=3){
+      annotate?.(shot,raw);
+      rows.push(shot);
+    }
   }
   if(!rows.length)throw new Error('No usable shot rows were found. Use numeric columns such as carry, club_speed and ball_speed.');return rows;
 }
@@ -136,7 +139,7 @@ $('again').onclick=()=>{files=[];csvShots=[];csvName='';render();show('p1')};
 
 const SHOT_FIELDS=['carry','ball_speed','club_speed','smash','launch_dir','spin_axis','d_plane_tilt','offline','apex','landing_angle','face_angle','path','f2p','swing_dir','aoa','dyn_loft','swing_plane','swing_radius','low_point','spin_loft','impact_offset','impact_height','spin','launch'];
 function applySelectedClub(shots){return unknownClub(club)?shots.map(s=>({...s})):shots.map(s=>({...s,club}))}
-function prepareShots(rows){
+function prepareShots(rows,mergeAnnotations){
  const shots=applySelectedClub(rows),seen=new Map(),kept=[];
  for(const shot of shots){
   fixHand(shot);
@@ -150,6 +153,7 @@ function prepareShots(rows){
     for(const [field,step] of Object.entries(shot.evidenceSteps||{})){
      original.evidenceSteps={...original.evidenceSteps,[field]:Math.max(original.evidenceSteps?.[field]||0,step)};
     }
+    mergeAnnotations?.(original,shot);
     continue;
    }
    seen.set(signature,shot);
