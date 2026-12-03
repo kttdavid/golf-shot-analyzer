@@ -10,7 +10,8 @@
     "build": "node scripts/build-site.mjs",
     "validate": "node scripts/validate-site.mjs",
     "test:priority": "node --test scripts/test-priority-decision.mjs",
-    "check": "npm run test:physics && npm run test:priority && npm run build && npm run validate"
+    "test:integration": "node --test scripts/test-unified-analysis.mjs",
+    "check": "npm run test:physics && npm run test:priority && npm run test:integration && npm run build && npm run validate"
   },
   "engines": {
     "node": ">=18"

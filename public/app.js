@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 let files=[];
 let csvShots=[];
-let csvName='';
+let csvName='',csvText='';
 let uploadsPending=0;
 let level='mid',hand='right',mode='normal',shape=null,traj=null,club=null;
 
@@ -13,7 +13,7 @@ function render(){
   if(csvShots.length){
     const d=document.createElement('div');d.className='card';d.style.cssText='padding:12px 16px;margin:14px 0 0;display:flex;justify-content:space-between;align-items:center;gap:12px';
     d.innerHTML='<span><b>'+esc(csvName)+'</b><br><small class="mut">'+csvShots.length+' shots ready</small></span>';
-    const b=document.createElement('button');b.type='button';b.className='btn ghost';b.style.width='auto';b.textContent='Remove';b.onclick=()=>{files=[];csvShots=[];csvName='';render()};d.appendChild(b);t.appendChild(d);
+    const b=document.createElement('button');b.type='button';b.className='btn ghost';b.style.width='auto';b.textContent='Remove';b.onclick=()=>{files=[];csvShots=[];csvName='';csvText='';render()};d.appendChild(b);t.appendChild(d);
   }
   $('count').textContent=csvShots.length?csvShots.length+' shots loaded':'No CSV selected';
   $('go').disabled=uploadsPending>0||csvShots.length===0||!level||!hand||!club||!mode;
@@ -122,8 +122,8 @@ function add(list){
   uploadQueue=uploadQueue.then(async()=>{
     $('err').classList.add('hide');
     $('count').textContent='Reading CSV…';
-    try{const f=selected[0];csvShots=parseCsv(await f.text());files=[f];csvName=f.name}
-    catch(e){files=[];csvShots=[];csvName='';$('err').textContent=e.message||'Could not read this CSV.';$('err').classList.remove('hide')}
+    try{const f=selected[0],text=await f.text();csvShots=parseCsv(text);csvText=text;files=[f];csvName=f.name}
+    catch(e){files=[];csvShots=[];csvName='';csvText='';$('err').textContent=e.message||'Could not read this CSV.';$('err').classList.remove('hide')}
     uploadsPending--;
     render();
   });
@@ -133,7 +133,7 @@ $('file').onchange=e=>{add(e.target.files);e.target.value=''};
 ['dragover','dragenter'].forEach(ev=>$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.add('over')}));
 ['dragleave','drop'].forEach(ev=>$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.remove('over')}));
 $('drop').addEventListener('drop',e=>add(e.dataTransfer.files));
-$('again').onclick=()=>{files=[];csvShots=[];csvName='';render();show('p1')};
+$('again').onclick=()=>{files=[];csvShots=[];csvName='';csvText='';render();show('p1')};
 
 
 
@@ -167,13 +167,10 @@ $('go').onclick=async()=>{
   $('err').classList.add('hide');
   show('load');startPlan();
   try{
-    const {shots,duplicates}=prepareShots(csvShots);
-    if(!shots.length)throw new Error('No shot data was found in the CSV.');
-    $('ltxt').textContent='Analyzing '+shots.length+' shots\u2026';
-    knowledge(shots,{outcomesOnly:true});
+    const model=window.GolfAnalysis.analyzeCsv(csvText);
+    $('ltxt').textContent='Analyzing '+model.shotCount+' shots\u2026';
     await revealSteps(phase3aSteps());
-    const decision=phase3aDecision();
-    drawPhase3A(decision,duplicates);(window.LANG_GET&&LANG_GET()==='zh'?window.__zhDeco($('p2')):decorate($('p2')));show('p2');
+    drawAnalysis(model,model.duplicates);(window.LANG_GET&&LANG_GET()==='zh'?window.__zhDeco($('p2')):decorate($('p2')));show('p2');
   }catch(e){
     show('p1');
     const m=$('err');m.textContent='Couldn’t analyze: '+(e&&e.message?e.message:'unknown error')+' Please try again.';m.classList.remove('hide');
@@ -1842,7 +1839,6 @@ function deterministicReport(){
   certainty:confidence.pattern,confidence,kpis:[],strengths:deterministicStrengths(),practicePlan,priorities,factors,
   notable,limits,readingFlags,clubs:[],consistency:CALC.map(group=>({club:group.club,metrics:group.consistency}))};
 }
-window.__deterministicReport=deterministicReport;
 function fixHand(s){if(hand!=='left')return;['launch_dir','spin_axis','offline','face_angle','path','f2p','swing_dir','d_plane_tilt','curve'].forEach(k=>{const v=num(s[k]);if(v!=null)s[k]=-v})}
 function dataGap(){if(!BR.length)return['no usable shot data'];const g=[];BR.forEach(b=>{const p=BR.length>1?b.club+': ':'';if(b.shots<5)g.push(p+'only '+b.shots+' shots');if(b.missing&&b.missing.length)g.push(p+'could not check '+b.missing.join(', ').toLowerCase());if(mode==='specific'&&shape&&!b.rows.some(row=>row.targetShape))g.push(p+'could not confirm the selected shot shape');if(mode==='specific'&&traj&&!b.rows.some(row=>row.heightAssessment?.target))g.push(p+'could not check the selected height goal')});return g}
 function normClub(c){c=String(c||'').trim();if(!c)return c;const l=c.toLowerCase().replace(/[-_]/g,' ').replace(/\s+/g,' ').trim();if(/^(1w|1 wood|1wood)$/.test(l))return'Driver';
@@ -2031,24 +2027,21 @@ function drawDisp2(outcomesOnly=false){const el=$('disp'),box=el.parentElement;
  }
  s+='</svg>';
  el.innerHTML='<p style="text-align:center;font-size:18px;font-weight:700;margin:0 0 8px;color:var(--acc)">'+good+' of '+P.length+' shots landed on target</p>'+s+'<p class="mut" style="text-align:center;margin:8px 0 0"><span style="color:var(--acc)">\u25cf</span> on target '+good+' &nbsp; <span style="color:var(--warn)">\u25cf</span> missed '+(P.length-good)+'</p><p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:14px;height:10px;background:var(--acc);opacity:.3;vertical-align:middle;border-radius:2px"></span> Shaded zone = plus or minus 5% of the carry distance of each shot, so it gets wider the farther the ball flies (about \u00b1'+(w).toFixed(1)+' yd at your average carry of '+Math.round(avgC)+' yd)</p>'+(ellipse?'<p class="mut" style="text-align:center;font-size:13px;margin:4px 0 0"><span style="display:inline-block;width:16px;height:10px;border:2px solid var(--acc);border-radius:50%;vertical-align:middle"></span> Oval = the area that holds all of your shots. The smaller the oval, the tighter your group.</p>':'')+'<p id="dtip" style="text-align:center;font-size:14px;min-height:42px;margin:8px 0 0">Hover over or tap a dot to see what kind of shot it was.</p>'+(outcomesOnly?'':rowsFor(['Direction','Curve','Landing'],'What your shots are telling us'))}
-function phase3aDecision(){
- const settings = {
+function outcomeSettings(){
+ return {
   minimum:CONSISTENCY_RULES.minimum,heightMinimum:CONSISTENCY_RULES.heightMinimum,
   carryFraction:CONSISTENCY_RULES.carryFraction,landingFraction:ACCURACY_LIMITS.landingFraction,
   startBoundary:PATTERN_LIMITS.startDegrees,curveBoundary:PATTERN_LIMITS.spinAxisDegrees,
   goalMatchRate:GOAL_MATCH_RATE,evaluateConsistency,
   intent:{shape:mode==='specific'?shape:null,height:mode==='specific'?({low:'low',mid:'medium',high:'high'}[traj]??null):null},
  };
- return window.Phase3A.evaluate(outcomeInputs(),settings);
 }
 function outcomeInputs(){
  return CALC.map(official=>{
   const shots=clubShots(official.club);
   const speed=official.diagnosticSpeed.mean;
   const rows=shots.map((shot,index)=>{
-   // The same id remains stable across sorting and handing mirrored data.
-   const fingerprint=BALL_OUTCOME_FIELDS.map(field=>shot[field]??'').join(',');
-   const id=String(shot.shot_no??index+1)+'|'+fingerprint;
+   const id=shot.analysisId??(String(shot.shot_no??index+1)+'|'+BALL_OUTCOME_FIELDS.map(field=>shot[field]??'').join(','));
    const heightBand=apexRange(cat(official.club),num(shot.club_speed)??speed);
    return {...shot,id,heightBand,heightClass:apexClass(num(shot.apex),heightBand),
     pattern:official.pattern.readings[index],officialAccuracy:evaluateShotAccuracy(shot).status};
@@ -2056,22 +2049,46 @@ function outcomeInputs(){
   return {club:official.club,official,rows};
  });
 }
-function phase3bEvidence(decision){
- return window.Phase3B.evaluate(decision,outcomeInputs().map(({official,rows})=>({
+function phase3bContexts(clubs){
+ return clubs.map(({official,rows})=>({
   club:official.club,clubClass:cat(official.club),wedge:radCat(official.club)==='wedge',
   flightLimits:window.Phase3A.V1,lateralEvidence:window.Phase3A.lateralEvidence,
   startBoundary:PATTERN_LIMITS.startDegrees,curveBoundary:PATTERN_LIMITS.spinAxisDegrees,
   landingFraction:ACCURACY_LIMITS.landingFraction,strikeZone:strikeZone(official.club),
   evaluateConsistency,consistency:official.consistency,radiusReference:RADREF[radCat(official.club)],rows,
- })));
+ }));
 }
+
+function analyzeCsvReport(text){
+ const {shots,duplicates}=window.PriorityCsv.prepareCsv(text,{parseCsv,prepareShots,csvField});
+ if(!shots.length)throw new Error('No shot data was found in the CSV.');
+ const identities=new Map();
+ for(const shot of shots){
+  const sourceId=String(shot.shot_no)+'|'+JSON.stringify([shot.club,SHOT_FIELDS.map(field=>shot[field]??null),
+   shot.curve,shot.curveSource,shot.offlineSource,shot.untrusted,shot.curveConflict]);
+  const occurrence=(identities.get(sourceId)??0)+1;
+  identities.set(sourceId,occurrence);
+  shot.analysisId=sourceId+'|'+occurrence;
+ }
+ knowledge(shots,{outcomesOnly:true});
+ const clubs=outcomeInputs(),settings=outcomeSettings();
+ const assessed=window.Phase3A.assess(clubs,settings);
+ const decision=window.PrioritySession.decideSession({
+  clubs,decision:assessed,settings,handedness:hand,clubCategoryFor:radCat,phase3bContexts:phase3bContexts(clubs),
+ });
+ return window.AnalysisReport.build({
+  assessed,decision,clubs,duplicates,shotCount:shots.length,readingFlags,
+  context:{handedness:hand,level,selectedClub:club,intent:settings.intent},
+ });
+}
+window.GolfAnalysis=Object.freeze({analyzeCsv:analyzeCsvReport});
+
 function phase3aSteps(){
  return [['Evaluating your ball flight','Direction, shape and distance'],
   ['Checking flight height','Against your club speed'],
   ['Checking what repeats','One-sided misses, two-sided misses and shot-to-shot changes']];
 }
-function drawPhase3A(decision,duplicates=0){
- const model=window.Phase3AReport.buildReport(decision,hand,phase3bEvidence(decision));
+function drawAnalysis(model,duplicates=0){
  const paired=copy=>reportCopyHtml(copy.en,copy.zh);
  const list=items=>items.length?'<ul>'+items.map(item=>'<li>'+paired(item)+'</li>').join('')+'</ul>':'';
  const multi=model.clubs.length>1;
@@ -2080,7 +2097,7 @@ function drawPhase3A(decision,duplicates=0){
  drawCons5($('measurement-cards'),$('other-measurements'));
  $('session-context').textContent=(multi?'Your clubs':model.clubs[0]?.club||'Your club')+' · '+SHOTS.length+' shots · '+reportModeLabel();
  $('sum').innerHTML=model.clubs.map(group=>clubHeading(group.club)+paired(group.summary)).join(multi?'<br>':'');
- $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list([
+ $('strong').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.strengths??[
     ...(group.landingPassed?[group.landing]:[]),
   ...group.metGoals,
  ])).join('')||paired({en:'See the landing and height charts below.',zh:'請參閱下方的落點及彈道高度圖。'});
@@ -2095,7 +2112,7 @@ function drawPhase3A(decision,duplicates=0){
   '<div class="card summary-card outcome-priority" data-improvement-id="'+encodeURIComponent(card.id)+'">'
   +clubHeading(card.club)+'<h3>'+paired(card.title)+'</h3><p class="priority-problem">'+paired(card.evidence)+'</p>'
   +playerFocus(card)+'</div>').join('')
-  :'<div class="card summary-card"><h3>'+paired({en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
+  :'<div class="card summary-card"><h3>'+paired(model.selectionMessage??{en:'No improvement priority stands out in this sample.',zh:'這組球目前沒有突出的改善重點。'})+'</h3></div>';
  const unusual=model.clubs.flatMap(group=>group.isolated);
  $('notable-section').classList.toggle('hide',!unusual.length);
  $('notable').innerHTML=list(unusual);
@@ -2106,12 +2123,13 @@ function drawPhase3A(decision,duplicates=0){
   .map(group=>clubHeading(group.club)+list([group.heightGoal])).join('');
 
  $('bridge').innerHTML=model.cards.length?model.cards.map((card,index)=>
-  '<div class="factor-card"><p class="factor-priority">'+paired({en:'Priority '+(index+1),zh:'優先重點 '+(index+1)})+'</p>'
+  '<div class="factor-card"><p class="factor-priority">'+paired(card.rank===null
+   ?{en:'Improvement priority',zh:'改善重點'}:{en:'Priority '+(card.rank??index+1),zh:'優先重點 '+(card.rank??index+1)})+'</p>'
   +clubHeading(card.club)+'<h4>'+paired(card.title)+'</h4>'
   +list(card.supporting)+list(card.impactDetails)
   +'<details class="more-impact"><summary>'+paired({en:'Technical analysis',zh:'技術分析'})+'</summary>'
   +'<p class="notable-note">'+paired(card.impact)+'</p>'+list(card.impactNotes)+'</details></div>').join('')
-  :'<p class="mut">'+paired({en:'The practice list is clear. See other measurements for the detailed readings.',
+  :'<p class="mut">'+paired(model.selectionMessage??{en:'The practice list is clear. See other measurements for the detailed readings.',
    zh:'這次沒有列出優先練習項目。可展開其他量測查看詳細數據。'})+'</p>';
 
  $('cons').innerHTML=model.clubs.map(group=>clubHeading(group.club)+list(group.checks)).join('');
@@ -2125,11 +2143,12 @@ function drawPhase3A(decision,duplicates=0){
  ];
  $('report-confidence').innerHTML=list(dataNotes)+model.clubs.map(group=>clubHeading(group.club)
   +list([group.landing,group.flight,group.shapeGoal,group.heightGoal,group.shapesLine,...group.extra].filter(Boolean))).join('');
+ const focusList=model.cards.some(card=>card.rank===null)?'ul':'ol';
  $('recap').innerHTML=model.cards.length
-  ?'<h3>'+paired({en:'Your next-session focus',zh:'下次練習重點'})+'</h3><ol class="focus-list">'
-    +model.cards.map(card=>'<li><b class="focus-goal">'+paired(card.title)+'</b></li>').join('')+'</ol>'
+  ?'<h3>'+paired({en:'Your next-session focus',zh:'下次練習重點'})+'</h3><'+focusList+' class="focus-list">'
+    +model.cards.map(card=>'<li><b class="focus-goal">'+paired(card.title)+'</b></li>').join('')+'</'+focusList+'>'
   :'<h3>'+paired({en:'Your focus',zh:'你的練習重點'})+'</h3><p class="mut">'
-    +paired({en:'Keep this pattern as your baseline and check it again after your next practice.',
+    +paired(model.selectionMessage??{en:'Keep this pattern as your baseline and check it again after your next practice.',
       zh:'把這次的球路當作基準，下次練習後再比較。'})+'</p>';
 }
 function drawFlight(actions){drawAvail();drawDisp2();flightCards2();drawBridge(actions);drawCons5()}

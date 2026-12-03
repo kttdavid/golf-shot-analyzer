@@ -40,7 +40,7 @@
   }
 
   function detect(problem, intention) {
-    const { id, domain, assessment, ratios, assessmentMateriality, minimum, impactProxy, intentionRelevant,
+    const { id, club, domain, assessment, ratios, assessmentMateriality, minimum, impactProxy, intentionRelevant,
       formalTypes, observation, benefits, findings, deviations } = problem;
     const shotIds = unique(problem.shotIds ?? []);
     const normalShot = intention?.mode === 'normal';
@@ -57,7 +57,7 @@
         : { status: 'UNRESOLVED_REFERENCE', level: null, excess: null };
     status ??= eligible(materiality.level) ? 'ELIGIBLE' : materiality.level === 'L1' ? 'MONITORING'
       : materiality.level === 'L0' ? 'NO_MATERIAL_PROBLEM' : 'UNRESOLVED_MATERIALITY';
-    return { id, domain, type: problem.type, formalTypes, assessment, shotIds, description: problem.description,
+    return { id, club, domain, type: problem.type, formalTypes, assessment, shotIds, description: problem.description,
       materiality, status, impactProxy, intentionRelevant, observation, benefits: unique(benefits ?? []), findings, deviations,
       impactEstablished: problem.impactEstablished === true };
   }
@@ -192,7 +192,8 @@
         ? proxy : null;
       const status = eligible(materiality.level) ? 'ELIGIBLE' : materiality.level === 'L1' ? 'MONITORING'
         : materiality.level === 'L0' ? 'NO_MATERIAL_PROBLEM' : 'UNRESOLVED_MATERIALITY';
-      return { id: 'group:' + JSON.stringify(ids), memberIds: ids, members, reasons, materiality, status,
+      return { id: 'group:' + JSON.stringify(ids), club: members.every(member => member.club === first.club) ? first.club : null,
+        memberIds: ids, members, reasons, materiality, status,
         shotIds: unique(members.flatMap(member => member.shotIds)),
         formalTypes: unique(members.flatMap(member => member.formalTypes ?? (member.type ? [member.type] : []))),
         type: members.some(member => member.type === 'CONSISTENCY_PROBLEM') ? 'CONSISTENCY_PROBLEM'

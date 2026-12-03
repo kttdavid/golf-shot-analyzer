@@ -1,4 +1,4 @@
-/* Bilingual presentation. Decisions and measured evidence are supplied by Phase3A. */
+/* Bilingual presentation of existing assessments and caller-selected cards. */
 (() => {
   const pair = (en, zh) => ({ en, zh });
   const format = value => String(Number(value.toFixed(2)));
@@ -312,7 +312,7 @@
           '下次練習對照' + outcome.zh + '及本次實測參考（' + reference.zh + '）。');
       return { direction, reason, objective };
     });
-    const caveat = recommendations.length && result?.supported.length > 1 && !result.primary
+    const caveat = recommendations.length && !result?.suppressCombinedCaveat && result?.supported.length > 1 && !result.primary
       ? pair('Several factors moved together. Use these comparisons to narrow the focus next session.',
         '多項因素同時變動，下次練習可用這些對照縮小改善範圍。') : null;
     const fallbackLabel = result && !recommendations.length
@@ -481,10 +481,11 @@
   function buildReport(decision, hand, impactEvidence = {}) {
     const selected = new Set(decision.priorities.flatMap(item => [item.id, ...item.supporting]));
     const cards = decision.priorities.map(item => ({
-      id: item.id, club: item.club, title: title(item, hand), evidence: evidence(item, hand),
+      id: item.id, club: item.club, title: item.presentation?.title ?? title(item, hand),
+      evidence: item.presentation?.evidence ?? evidence(item, hand),
       supporting: decision.observations.filter(other => item.supporting.includes(other.id)).map(other => evidence(other, hand)),
       player: playerFocus(impactEvidence[item.id], item, hand),
-      ...impactCopy(impactEvidence[item.id], hand),
+      ...(item.presentation?.technical ?? impactCopy(impactEvidence[item.id], hand)),
     }));
     const clubs = decision.clubs.map(group => {
       const { landingAccuracy, goalMatch, heightGoal, pattern, ballFlightConsistency, consistency } = group.assessments;
