@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { arcGeometry, driverContact } from "./fixtures/phase3b-evidence.mjs";
+import { arcGeometry, driverContact, ironLow } from "./fixtures/phase3b-evidence.mjs";
 
 const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
 const sources = await Promise.all([...html.matchAll(/<script src="([^"]+)"><\/script>/g)]
@@ -366,4 +366,108 @@ test("landing technical presentation includes a related official Offline failure
   assert.deepEqual(landing.technicalTypes, ["PATTERN_PROBLEM", "CONSISTENCY_PROBLEM"]);
   assert.equal(model.audit.assessed.clubs[0].assessments.consistency.offline.status, "FAIL");
   assert.deepEqual(model.audit.decision.priorities[0].formalTypes, ["PATTERN_PROBLEM"]);
+});
+
+test("landing overview and recap distinguish session accuracy from the per-shot corridor", () => {
+  const { context, document, analyze } = browser();
+  const rows = session(10, "Driver").map(row => ({ ...row, carry: 200 }));
+  const model = analyze(toCsv(rows));
+  const landing = model.priorities.find(item => item.id === "Driver:landing");
+  assert.equal(landing.outcomes[0].values.current.en, "50% (5 of 10 shots on target)");
+  assert.equal(landing.outcomes[0].values.goal.en, "≥70%");
+  assert.equal(landing.outcomes[0].values.goal.zh, "≥70%");
+  assert.match(landing.outcomes[0].values.note.en, /Below the landing accuracy standard/);
+  assert.match(landing.outcomes[0].values.method.en, /within ±5% of its own carry distance/);
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  for (const id of ["weak", "recap"]) {
+    const markup = document.getElementById(id).innerHTML;
+    assert.match(markup, /Current performance[\s\S]*50% \(5 of 10 shots on target\)[\s\S]*Your goal[\s\S]*≥70%/);
+    assert.match(markup, /50%（10 球中 5 球落在目標區）/);
+    assert.match(markup, /<\/dl>[\s\S]*±5%/);
+  }
+  const boundary = analyze(toCsv(rows.map((row, index) => ({ ...row, offline: index < 3 ? 35 : 0 }))));
+  assert.equal(boundary.audit.clubs[0].official.accuracy.verdict, "pass");
+  const boundaryValues = boundary.priorities.find(item => item.id === "Driver:landing").outcomes[0].values;
+  assert.match(boundaryValues.current.en, /^70% \(7 of 10/);
+  assert.match(boundaryValues.note.en, /^Meets/);
+});
+
+test("technical cards use factor-specific readings and retain uncertainty about co-changing factors", () => {
+  const { context, document, analyze } = browser({ level: "low" });
+  const rows = driverContact(true).rows.map((row, index) => index === 9 ? { ...row, carry: 215 } : row);
+  const model = analyze(toCsv(rows));
+  const carry = model.priorities.find(item => item.id === "Driver:carry");
+  assert.equal(carry.primaryFactor, null);
+  assert.ok(carry.chosen.some(factor => factor.id === "clubSpeed"
+    && factor.readings.some(reading => reading.spreadRelevant && !reading.positionRelevant)));
+  assert.ok(carry.factorUncertainty.en.includes("each contributed") || carry.factorUncertainty.en.includes("relative effects"));
+  // An imported formal label for the outcome must not hide a specific factor's measured consistency.
+  context.report = model;
+  vm.runInContext("report.priorities[0].technicalTypes = ['PATTERN_PROBLEM']; drawAnalysis(report)", context);
+  const technical = document.getElementById("bridge").innerHTML;
+  assert.match(technical, /Primary Impact Factor: Not Determined/);
+  assert.match(technical, /Contributing/);
+  assert.match(technical, /Club speed[\s\S]*Your consistency/);
+  assert.match(technical, /each contributed|relative effects/);
+  assert.match(document.getElementById("recap").innerHTML, /Focus on[\s\S]*Club speed[\s\S]*Your consistency/);
+});
+
+test("recorded swing geometry renders measured comparisons, the approved reference and consistency", () => {
+  const { context, document, analyze } = browser({ level: "low" });
+  const rows = ironLow("E3").map((row, index) => ({
+    ...row, carry: index === 8 ? 131 : index === 9 ? 129 : row.carry,
+    low_point_distance_convention: "target_forward_projection_positive_after_impact",
+  }));
+  const model = analyze(toCsv(rows));
+  const priority = model.priorities.find(item => item.id === "7 Iron:carry");
+  const lowPoint = priority?.relatedGeometry.find(item => item.id === "lowPointDistance");
+  assert.ok(lowPoint?.measured.length, JSON.stringify(priority?.relatedGeometry));
+  assert.ok(lowPoint.readings.some(reading => reading.average && reading.reference && reading.consistency && reading.goal));
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  const technical = document.getElementById("bridge").innerHTML;
+  assert.match(technical, /Related swing geometry[\s\S]*Low point distance[\s\S]*Recorded session values/);
+  assert.match(technical, /Club reference[\s\S]*Your consistency[\s\S]*Low point distance and attack angle differed/);
+  assert.match(technical, /A 級|B 級/);
+});
+
+test("coverage counts reported, usable, derived and withheld readings from the existing evidence pipeline", () => {
+  const { context, document, analyze } = browser();
+  const rows = session(10, "Driver").map((row, index) => ({
+    ...row, face_angle_deg: 1.5, club_path_deg: 1,
+    face_angle_source: index === 0 ? "misread" : "",
+    spin_axis_convention: index < 7 ? "dplane_tilt" : "",
+    low_point_distance_cm: 3.5,
+    low_point_distance_convention: index < 6 ? "target_forward_projection_positive_after_impact" : "",
+  }));
+  const model = analyze(toCsv(rows));
+  const coverage = Object.fromEntries(model.clubs[0].coverage.flat().map(field => [field.field, field]));
+  assert.deepEqual(coverage.face_angle, { field: "face_angle", total: 10, available: 10, usable: 9,
+    derived: 0, suspect: 1, conventionUnverified: 0 });
+  assert.equal(coverage.f2p.derived, 10);
+  assert.equal(coverage.spin_axis.usable, 7);
+  assert.equal(coverage.spin_axis.conventionUnverified, 3);
+  assert.equal(coverage.low_point.available, 10);
+  assert.equal(coverage.low_point.usable, 6);
+  assert.equal(coverage.low_point.conventionUnverified, 4);
+  assert.equal(model.audit.clubs[0].official.consistency.face_angle.count, 10);
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  const markup = document.getElementById("report-confidence").innerHTML;
+  assert.match(markup, /10\/10 available · 9 usable[\s\S]*1 suspect/);
+  assert.match(markup, /4 with convention unverified/);
+  assert.match(markup, /10 筆推算/);
+});
+
+test("summary acknowledges grounded strengths and gives a next step without praising incomplete evidence", () => {
+  const { context, document, analyze } = browser();
+  analyze(toCsv(session(10, "Driver")));
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  let summary = document.getElementById("sum").innerHTML;
+  assert.match(summary, /peak-height range was 0 ft[\s\S]*5 of 10 measured shots landed on target/);
+  assert.match(summary, /Keep what worked here and use your next set to see if you can make carry distance more repeatable/);
+  assert.match(summary, /保留這次做得好的部分/);
+  analyze(toCsv([{ shot: 1, club: "Driver", carry: 200, club_speed: 100, ball_speed: 142 }]));
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  summary = document.getElementById("sum").innerHTML;
+  assert.match(summary, /more usable readings[\s\S]*fair comparison/);
+  assert.doesNotMatch(summary, /Keep what worked/);
 });

@@ -2123,7 +2123,7 @@ function analyzeCsvReport(text){
   clubs,decision:assessed,settings,handedness:hand,clubCategoryFor:radCat,phase3bContexts:phase3bContexts(clubs),
  });
  return window.AnalysisReport.build({
-  assessed,decision,clubs,duplicates,shotCount:shots.length,readingFlags,
+  assessed,decision,clubs,duplicates,shotCount:shots.length,readingFlags,landingPassRate:ACCURACY_LIMITS.passRate,
   measurements:Object.fromEntries(clubs.map(({official})=>[official.club,measurementFacts(official)])),
   context:{handedness:hand,level,selectedClub:club,intent:settings.intent},
  });

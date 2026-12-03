@@ -77,7 +77,7 @@ def run(browser, rows, name, mobile=False, zh=False, tie_clubs=()):
     if tie_clubs:
         tied_facts(page,tie_clubs)
     page.locator("#s-club").select_option("Unknown")
-    if name == "impact-evidence":
+    if name in ("impact-evidence", "geometry-zh"):
         page.locator("#s-level").select_option("low")
     if zh:
         page.locator("#lang-zh").click()
@@ -105,6 +105,13 @@ def run(browser, rows, name, mobile=False, zh=False, tie_clubs=()):
     if tie_clubs and len(tie_clubs)==2:
         expect(page.locator("#weak .report-kicker").first).to_contain_text("Equal-standing")
         expect(page.locator("#weak [data-priority-id]")).to_have_count(2)
+    if name in ("desktop-en", "desktop-zh", "mobile-en", "mobile-zh"):
+        for section in ("weak", "recap"):
+            landing = page.locator("#" + section + " [data-priority-id*=':landing']")
+            expect(landing.locator(".report-values")).to_contain_text("50%")
+            expect(landing.locator(".report-values")).to_contain_text("≥70%")
+            expect(landing.locator(".report-values")).not_to_contain_text("±5%")
+            expect(landing).to_contain_text("±5%")
     if name == "desktop-en":
         expect(page.locator("#disp polygon")).to_be_visible()
         expect(page.locator("#disp ellipse")).to_be_visible()
@@ -121,6 +128,13 @@ def run(browser, rows, name, mobile=False, zh=False, tie_clubs=()):
         expect(page.locator("#recap")).to_contain_text("Improve strike location consistency")
     if name == "pattern":
         expect(page.locator("#bridge")).to_contain_text("Repeated pattern · Consistency problem")
+    if name == "geometry-zh":
+        geometry = page.locator("#bridge .technical-factor").filter(has_text="本次記錄的讀值").first
+        expect(geometry).to_be_visible()
+        expect(geometry).to_contain_text("球桿參考")
+        expect(geometry).to_contain_text("你的穩定度")
+        expect(geometry).to_contain_text("實測對照")
+        expect(page.locator("#bridge")).to_contain_text("最低點距離和入射角都有差異")
     if name == "missing-mobile":
         assert page.locator("#disp circle").count()==0
         expect(page.locator("#landing-assessment")).to_contain_text("Not enough readings")
@@ -142,11 +156,16 @@ def run(browser, rows, name, mobile=False, zh=False, tie_clubs=()):
     if zh:
         expect(page.locator("html")).to_have_attribute("lang","zh-Hant")
         expect(page.locator("#p2")).to_contain_text("下次練習重點")
-        page.locator("#disp circle[tabindex='0']").last.tap()
+        shot = page.locator("#disp circle[tabindex='0']").last
+        shot.tap() if mobile else shot.click()
         expect(page.locator("#dtip")).to_contain_text("第 10 球")
         expect(page.locator("#dtip")).to_contain_text("飛行")
         expect(page.locator("#other-measurements")).to_contain_text("擊球點與速度")
         expect(page.locator("#glossary")).to_contain_text("了解你的高爾夫數據")
+    if name == "possible-mobile":
+        page.get_by_text("Other factors and alternatives", exact=True).first.click()
+        page.get_by_text("Conditional model evidence", exact=True).first.click()
+        expect(page.locator("#bridge")).to_contain_text("values are unmeasured and remain hypotheses")
     assert page.locator("body").evaluate("el=>el.scrollWidth<=innerWidth+1")
     assert not errors, errors
     assert all(url.startswith(origin+"/") for url in requests), requests
@@ -159,6 +178,8 @@ def run(browser, rows, name, mobile=False, zh=False, tie_clubs=()):
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=args.chromium, chromium_sandbox=False)
     run(browser,fixture(),"desktop-en")
+    run(browser,fixture(),"desktop-zh",zh=True)
+    run(browser,fixture(),"mobile-en",mobile=True)
     run(browser,fixture(),"mobile-zh",mobile=True,zh=True)
     run(browser,fixture(case="missing"),"missing-mobile",mobile=True)
     run(browser,fixture(case="pattern"),"pattern")
@@ -168,6 +189,14 @@ with sync_playwright() as playwright:
       'console.log(JSON.stringify(driverContact().rows));'], cwd=project, text=True))
     contact[-1]["carry"] = 215
     run(browser,contact,"impact-evidence")
+    geometry = json.loads(subprocess.check_output(["node", "--input-type=module", "-e",
+      'import {ironLow} from "./scripts/fixtures/phase3b-evidence.mjs"; '
+      'console.log(JSON.stringify(ironLow("E3")));'], cwd=project, text=True))
+    geometry[8]["carry"] = 131
+    geometry[9]["carry"] = 129
+    for shot in geometry:
+        shot["low_point_distance_convention"] = "target_forward_projection_positive_after_impact"
+    run(browser,geometry,"geometry-zh",zh=True)
     for clubs in (("Driver","7 Iron"),("Driver","7 Iron","5 Hybrid")):
         run(browser,list(itertools.chain.from_iterable(fixture(club, "tie") for club in clubs)),
           "equal-standing" if len(clubs)==2 else "tie-choice-mobile",mobile=len(clubs)>2,tie_clubs=clubs)

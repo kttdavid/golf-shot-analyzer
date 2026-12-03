@@ -113,8 +113,40 @@
   };
   const outcomeNames = titles;
   const flightFields = ['carry', 'offline', 'apex', 'launch', 'launch_dir', 'spin', 'spin_axis', 'ball_speed', 'landing_angle', 'curve'];
-  const impactFields = ['impact_offset', 'impact_height', 'club_speed', 'face_angle', 'path', 'f2p', 'aoa', 'dyn_loft', 'sl'];
+  const impactFields = ['impact_offset', 'impact_height', 'club_speed', 'face_angle', 'path', 'f2p', 'aoa', 'dyn_loft', 'sl', 'smash'];
   const geometryFields = ['swing_dir', 'swing_plane', 'swing_radius', 'low_point'];
+
+  const physicsField = {
+    carry: 'carry', offline: 'offline', apex: 'apex', launch: 'launchAngle', launch_dir: 'launchDirection',
+    spin: 'spinRate', spin_axis: 'spinAxis', ball_speed: 'ballSpeed', smash: 'smashFactor',
+    impact_offset: 'strikeOffset', impact_height: 'strikeHeight', club_speed: 'clubSpeed',
+    face_angle: 'faceAngle', path: 'clubPath', f2p: 'faceToPath', aoa: 'attackAngle',
+    dyn_loft: 'dynamicLoft', sl: 'spinLoft', swing_dir: 'swingDirection', swing_plane: 'swingPlane',
+    swing_radius: 'swingRadius', low_point: 'lowPointDistance',
+  };
+  function measurementCoverage(club, physicsRows) {
+    return [flightFields, impactFields, geometryFields].map(fields => fields.map(field => {
+      const counts = { field, total: club.rows.length, available: 0, usable: 0, derived: 0, suspect: 0, conventionUnverified: 0 };
+      for (const row of club.rows) {
+        const reading = physicsRows.get(row.id)?.readings[physicsField[field]];
+        const reported = reading?.reported;
+        if (!Number.isFinite(reported?.value) && !Number.isFinite(row[field])) continue;
+        counts.available++;
+        const sourceField = field === 'sl' ? 'spin_loft' : field;
+        const suspect = reported?.quality === 'SUSPECT' || row.evidenceUntrusted?.includes(sourceField)
+          || row.untrusted?.includes(sourceField) || (field === 'curve' && row.curveConflict);
+        const conventionUnverified = ['UNVERIFIED_CONVENTION', 'UNVERIFIED_FRAME'].includes(reported?.quality)
+          || (field === 'curve' && row.curveSource !== 'tracked' && !row.curveConflict);
+        if (reported?.provenance === 'derived_by_app' || reported?.provenance === 'calculated_by_device') counts.derived++;
+        if (suspect) counts.suspect++;
+        if (conventionUnverified) counts.conventionUnverified++;
+        const usable = physicsField[field] ? Number.isFinite(reading?.value)
+          : Number.isFinite(row[field]) && !suspect && !conventionUnverified;
+        if (usable) counts.usable++;
+      }
+      return counts;
+    }));
+  }
 
   function trajectory(club, minimum) {
     const classified = club.rows.filter(row => row.heightClass && !row.untrusted?.includes('apex'));
@@ -236,7 +268,7 @@
     return window.Phase3AReport.measurement(value, field);
   }
 
-  function performanceValues(problem) {
+  function performanceValues(problem, landingPassRate) {
     const { assessment, impactProxy } = problem;
     if (problem.domain === 'carryConsistency' && Number.isFinite(assessment?.maxDeviation)) {
       const current = pairValues('carry', assessment.maxDeviation), goal = pairValues('carry', assessment.tolerance);
@@ -244,18 +276,33 @@
         goal: pair('Within ±' + goal.en + ' of your mean', '在平均值 ±' + goal.zh + ' 內') };
     }
     if (problem.domain === 'landingAccuracy' && assessment?.status === 'assessed' && impactProxy) {
-      return { current: pair(assessment.onTarget + ' / ' + assessment.eligible + ' on target',
-        assessment.eligible + ' 球中 ' + assessment.onTarget + ' 球落在目標區'),
-      goal: pair('Within ±' + numeric(assessment.targetFraction * 100) + '% of each shot’s carry',
-        '在每球飛行距離的 ±' + numeric(assessment.targetFraction * 100) + '% 內') };
+      const percent = assessment.rate * 100;
+      const rounded = Number(numeric(percent));
+      // Preserve which side of the official boundary the displayed percentage lands on.
+      const shown = rounded === landingPassRate * 100 && assessment.verdict === 'fail' ? '<' + rounded : rounded;
+      const actual = shown + '%';
+      const standard = numeric(landingPassRate * 100) + '%';
+      const corridor = numeric(assessment.targetFraction * 100) + '%';
+      return {
+        current: pair(actual + ' (' + assessment.onTarget + ' of ' + assessment.eligible + ' shots on target)',
+          actual + '（' + assessment.eligible + ' 球中 ' + assessment.onTarget + ' 球落在目標區）'),
+        goal: pair('≥' + standard, '≥' + standard),
+        note: assessment.verdict === 'pass'
+          ? pair('Meets the landing accuracy standard.', '達到落點準確度標準。')
+          : pair('Below the landing accuracy standard.', '低於落點準確度標準。'),
+        method: pair('A shot counts as on target when it finishes within ±' + corridor + ' of its own carry distance from the target line.',
+          '以每球飛行距離的 ±' + corridor + ' 為目標線兩側的範圍，落在範圍內即算達標。'),
+      };
     }
     return null;
   }
 
-  function technology(item, facts, hand) {
+  function technology(item, facts, hand, recommendations) {
     const summary = factorSummary(item);
     const technical = item.context.filter(record => record.source === 'PHASE_3B' && record.associationSupported);
     const examples = technical.flatMap(record => record.evidence.comparisons ?? []);
+    const supportedDirections = recommendations.filter(rec => phase3bFactors[rec.factor] === item.id
+      && rec.kind === 'COMPARISON_SUPPORTED' && !rec.provisional);
     const readings = (metricFields[item.id] ?? []).flatMap(key => {
       const fact = facts[key];
       if (!fact) return [];
@@ -263,11 +310,19 @@
       const assessed = consistency.status !== 'INSUFFICIENT_DATA';
       const label = window.Phase3AReport.labels[key];
       const translate = text => pair(text, window.__tz?.(text) ?? text);
+      const relevantDirections = supportedDirections.filter(rec => rec.references.some(ref =>
+        ref.field === (key === 'swing_direction' ? 'swing_dir' : key)));
       return assessed || average ? [{
         label, average: average ? translate(average.txt) : null,
-        reference: average?.assessment ? translate(average.target) : null,
+        reference: average?.assessment && average.target
+          ? pair(average.target.replace(/^Target: /, ''), (window.__tz?.(average.target) ?? average.target).replace(/^(?:目標：|Target: )/, ''))
+          : null,
+        averageAssessment: average?.assessment ? translate(average.assessment) : null,
         consistency: assessed ? pairValues(key, consistency.maxDeviation) : null,
         goal: assessed ? pairValues(key, consistency.tolerance) : null,
+        consistencyStatus: consistency.status,
+        positionRelevant: average?.warn === true || relevantDirections.some(rec => rec.direction !== 'STABILIZE'),
+        spreadRelevant: consistency.status === 'FAIL' || relevantDirections.some(rec => rec.consistency || rec.direction === 'STABILIZE'),
       }] : [];
     });
     const observations = item.physics.observations.filter(record => ['DATA_SUPPORTED_RELEVANCE', 'LOCAL_LAUNCH_RESPONSE_RELEVANCE',
@@ -306,11 +361,44 @@
       physicsReadings: [...association, ...observations.map(item => item.text)] };
   }
 
+  function jointFactorNote(focus) {
+    if (focus.primaryFactor || focus.contributingFactors.length < 2) return null;
+    const pairs = new Map();
+    for (const factor of focus.contributingFactors) {
+      for (const record of factor.context.filter(record => record.source === 'PHASE_3B' && record.associationSupported)) {
+        for (const comparison of record.evidence.comparisons ?? []) {
+          const key = JSON.stringify([record.priorityId, comparison.affectedId, comparison.baselineId]);
+          const factors = pairs.get(key) ?? new Set();
+          factors.add(factor.id);
+          pairs.set(key, factors);
+        }
+      }
+    }
+    return [...pairs.values()].some(factors => factors.size > 1)
+      ? pair('More than one factor changed in the same shot comparisons. The evidence cannot tell how much each contributed.',
+        '同一組球次對照中有多項因素同時變動，現有證據無法分辨各自的影響程度。')
+      : pair('The evidence points to more than one possible contribution. Their relative effects are still unclear.',
+        '證據支持多項可能的關聯，目前仍無法分辨各自的影響程度。');
+  }
+
+  const geometryLinks = {
+    lowPointDistance: pair('Low point distance and attack angle differed in the paired shots.',
+      '成對球次的最低點距離和入射角都有差異。'),
+    swingDirection: pair('Swing direction and club path differed in the paired shots.',
+      '成對球次的揮桿方向和桿頭路徑都有差異。'),
+    swingPlane: pair('Swing plane and attack angle differed in the paired shots.',
+      '成對球次的揮桿平面和入射角都有差異。'),
+    swingRadius: pair('Swing radius and attack angle differed in the paired shots.',
+      '成對球次的揮桿半徑和入射角都有差異。'),
+  };
+
   function geometryCard(item, readings, hand, reverse) {
     const observation = geometrySummary(item);
     return {
       ...observation,
-      readings, measured: observation.observations.map(entry => ({
+      readings,
+      explanation: observation.observations.length ? geometryLinks[item.id] : null,
+      measured: observation.observations.map(entry => ({
         level: entry.level, comparisons: entry.comparisons.map(example => compareCopy(example, hand)).filter(Boolean),
       })),
       conditional: item.physics.conditional.flatMap(record => {
@@ -325,7 +413,7 @@
     };
   }
 
-  function build({ assessed, decision, clubs, context, duplicates, shotCount, readingFlags, measurements = {} }) {
+  function build({ assessed, decision, clubs, context, duplicates, shotCount, readingFlags, landingPassRate, measurements = {} }) {
     const hand = context.handedness;
     const selected = [...decision.priorities, ...(decision.tieOptions ?? [])];
     const views = selected.map(priority => presentationFor(priority, hand, decision.technicalAssessments));
@@ -335,6 +423,7 @@
     const playerClubs = selected.length === decision.priorities.length ? display.clubs
       : window.Phase3AReport.buildReport({ ...assessed, priorities: views.slice(0, decision.priorities.length).map(({ item }) => item) }, hand, coaching).clubs;
     const cards = display.cards.slice(0, decision.priorities.length).map((card, index) => ({ ...card, rank: decision.priorities[index].rank }));
+    const reverse = new Map((decision.evidence?.reverse.observations ?? []).map(shot => [shot.shotId, shot]));
     const clubViews = playerClubs.map(group => {
       const assessedClub = assessed.clubs.find(item => item.club === group.club);
       const club = clubs.find(item => item.club === group.club);
@@ -346,18 +435,17 @@
       const strengthHighlights = strengthsFor(club, group, measurements[group.club] ?? {},
         (decision.physicsInputs ?? []).filter(shot => club.rows.some(row => row.id === shot.id)), readingFlags);
       return { ...group, strengths, strengthHighlights, charts: chartsFor(club, assessedClub, group, decision, hand),
-        coverage: [flightFields, impactFields, geometryFields].map(fields =>
-          fields.map(field => ({ field, count: club.rows.filter(row => Number.isFinite(row[field])).length, total: club.rows.length }))),
+        coverage: measurementCoverage(club, reverse),
       };
     });
     const officialClubs = new Map(clubs.map(club => [club.club, club.official]));
-    const reverse = new Map((decision.evidence?.reverse.observations ?? []).map(shot => [shot.shotId, shot]));
     const projected = selected.map((priority, index) => {
       const card = display.cards[index];
       const members = priority.members ?? [priority];
       const facts = measurements[priority.club] ?? {};
       const { focus } = priority;
-      const projectFactor = item => technology(item, facts, hand);
+      const recommendations = members.flatMap(member => decision.technicalAssessments[member.id]?.recommendations ?? []);
+      const projectFactor = item => technology(item, facts, hand, recommendations);
       const chosen = focus.impactFactors.filter(item => item.label !== 'POSSIBLE_FACTOR');
       const investigationCandidates = focus.impactFactors.filter(item => item.label === 'POSSIBLE_FACTOR');
       const evidenceLed = focus.evidenceLedPossibleFactors;
@@ -370,11 +458,11 @@
       const technicalTypes = [...new Set([...(priority.formalTypes ?? []),
         ...(linkedOfflineCheck ? ['CONSISTENCY_PROBLEM'] : [])])];
       return {
-        technicalTypes,
+        technicalTypes, factorUncertainty: jointFactorNote(focus),
         moreInvestigations: !investigations.length && evidenceLed.length > 2,
         id: priority.id, club: priority.club, rank: priority.rank, memberIds: priority.memberIds, shotIds: priority.shotIds,
         level: priority.materiality.level, formalTypes: priority.formalTypes, title: card.title, summary: card.evidence,
-        outcomes: members.map(member => ({ name: outcomeNames[member.domain], values: performanceValues(member) })).filter(item => item.values),
+        outcomes: members.map(member => ({ name: outcomeNames[member.domain], values: performanceValues(member, landingPassRate) })).filter(item => item.values),
         primaryFactor: factorSummary(focus.primaryFactor), contributingFactors: focus.contributingFactors.map(factorSummary),
         possibleFactors: focus.possibleFactors.map(factorSummary), selectedFactors: focus.impactFactors.map(factorSummary),
         unrankedFactors: focus.unrankedFactors.map(factorSummary), chosen: chosen.map(projectFactor),

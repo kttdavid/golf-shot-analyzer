@@ -73,9 +73,11 @@ Retain the existing attractive charts and their established semantics. Do not re
 
 #### 04.1 Shot dispersion — Where your shots landed
 
+**Owner-approved implementation:** Preserve the Shot Dispersion UI in PR #24 at `0e3771a7408414335435e465c12300ede4e2223b`, including the chart and its three existing insight blocks. No additional visualizations are required. The Landing Accuracy priority comparison belongs in sections 03 and 08. Show the measured percentage and evaluable shot count against the existing ≥70% session goal. Explain the ±5% per-shot carry corridor separately.
+
 - Preserve original shot dispersion chart, per-shot target corridor of ±5% of carry, dispersion ellipse, on/off-target color semantics, actual left/right directions for handedness, original chart labels and per-shot interaction. Do not invent or redraw shot coordinates from concept art.
 - Preserve the measured on-target count and available denominator; missing values are not misses or hits. Keep accessible individual shot details and the existing curve/shape data distinctions.
-- Replace the prose/bullet-heavy pattern explanation with three compact visual insight blocks below the chart, consistent with the approved mockup:
+- Retain the three approved insight blocks below the chart:
   - **Landing accuracy** — on-target count / evaluable shots and percentage; concise interpretation.
   - **Landing direction** — actual supported miss tendency and supporting counts; left/right/both sides or no clear tendency as appropriate. Do not invent dominance thresholds.
   - **Curve** — supported curvature pattern and measured/classified distribution. Preserve existing flight-shape counts (e.g. Hook, Fade, Pull, Slice) without misrepresenting start-only shapes as measured curvature; do not label a pattern as confirmed if coverage or corroboration is insufficient.
