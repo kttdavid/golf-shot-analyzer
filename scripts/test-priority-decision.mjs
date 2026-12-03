@@ -6,7 +6,7 @@ import { arcGeometry, driverContact, ironLow } from "./fixtures/phase3b-evidence
 
 const sandbox = { window: {} };
 for (const script of ["physics-dplane", "physics-swing-geometry", "physics-residuals", "physics-reverse-inference",
-  "physics-counterfactual", "priority-decision", "priority-session"]) {
+  "physics-counterfactual", "priority-decision", "priority-csv", "priority-session"]) {
   runInNewContext(await readFile(new URL("../public/" + script + ".js", import.meta.url), "utf8"), sandbox);
 }
 const { decide, evaluateMateriality } = sandbox.window.PriorityDecision;
@@ -271,7 +271,8 @@ for (const script of ["shot-model", "phase3a", "phase3b", "app"]) {
 const fromCsv = runInNewContext(`(csv, options) => {
   level = options.level ?? 'mid'; hand = options.hand ?? 'right'; club = null;
   shape = options.shape ?? null; traj = options.height ?? null; mode = shape || traj ? 'specific' : 'normal';
-  knowledge(prepareShots(parseCsv(csv)).shots, { outcomesOnly: true });
+  const imported = window.PriorityCsv.prepareCsv(csv, { parseCsv, prepareShots, csvField });
+  knowledge(imported.shots, { outcomesOnly: true });
   const clubs = outcomeInputs(), decision = phase3aDecision();
   const settings = { carryFraction: CONSISTENCY_RULES.carryFraction, landingFraction: ACCURACY_LIMITS.landingFraction,
     intent: { shape, height: { low: 'low', mid: 'medium', high: 'high' }[traj] } };
@@ -282,7 +283,8 @@ const fromCsv = runInNewContext(`(csv, options) => {
     landingFraction: ACCURACY_LIMITS.landingFraction, strikeZone: strikeZone(official.club),
     evaluateConsistency, consistency: official.consistency, radiusReference: RADREF[radCat(official.club)], rows,
   }));
-  return window.PrioritySession.decideSession({ clubs, decision, settings, handedness: hand, phase3bContexts });
+  return window.PrioritySession.decideSession({ clubs, decision, settings, handedness: hand, clubCategoryFor: radCat,
+    phase3bContexts: options.skipTechnical ? [] : phase3bContexts });
 }`, sandbox);
 const csv = shots => {
   const keys = [...new Set(shots.flatMap(Object.keys))];
@@ -408,4 +410,150 @@ test("B47 uses the observed matched peer for a bounded counterfactual and preser
   assert.equal(outputs.apex, undefined);
   assert.equal(outputs.carry, undefined);
   assert.ok(result.unresolvedAssessments.some(item => item.domain === "trajectoryHeight"));
+});
+
+const projectionConvention = "target_forward_projection_positive_after_impact";
+const phaseConvention = "from_low_point_negative_before_positive_after_within_90_degrees";
+
+test("CSV adapter preserves complete geometry, physical left-handed readings, units and provenance", () => {
+  const arc = arcGeometry(-4, 1);
+  const phase = Math.asin(Math.sin(-4 * Math.PI / 180) / Math.sin(Math.PI / 3)) * 180 / Math.PI;
+  const complete = auditShots.map(row => ({
+    ...row, ...arc, handedness: "left", face_angle: 2, dynamic_loft: 15, face_reference: "local",
+    face_to_path: 1, face_to_path_source: "calculated_by_device",
+    spin_axis: 3, spin_axis_source: "calculated_by_device", spin_axis_convention: "dplane_tilt",
+    spin_loft: 20, spin_loft_convention: "angle_between_delivery_vectors", spin_loft_provenance: "measured",
+    spin_loft_independent_of_inputs: "true", d_plane_tilt: 4, d_plane_tilt_convention: "dplane_tilt",
+    d_plane_tilt_provenance: "calculated_by_device", d_plane_tilt_depends_on: "club_path;face_angle",
+    smash_factor: 1.45, smash_factor_source: "calculated_by_device", impact_offset_mm: 2, impact_height_mm: -3,
+    low_point_distance_convention: projectionConvention, phase, phase_convention: phaseConvention,
+  }));
+  const result = fromCsv(csv(complete), { hand: "left", skipTechnical: true });
+  const input = result.physicsInputs.find(shot => shot.id.startsWith("1|"));
+  const observation = result.evidence.reverse.observations.find(shot => shot.shotId === input.id);
+  assert.equal(input.handedness, "left");
+  assert.equal(input.clubCategory, "mid");
+  assert.equal(input.clubFamily, "iron");
+  assert.equal(input.faceReference, "local");
+  const r = observation.readings;
+  assert.equal(r.clubPath.value, 1);
+  assert.equal(r.offline.value, 25);
+  assert.equal(r.faceToPath.value, 1);
+  assert.equal(r.faceToPath.reported.provenance, "calculated_by_device");
+  assert.equal(r.spinLoft.reported.provenance, "measured");
+  assert.equal(r.spinLoft.independentOfInputs, true);
+  assert.equal(r.dPlaneTilt.dependencies.fields.includes("clubPath"), true);
+  assert.equal(r.dPlaneTilt.reported.value, 4);
+  assert.equal(r.smashFactor.value, 1.45);
+  assert.equal(r.strikeHeight.value, -3);
+  assert.equal(r.swingRadius.reported.unit, "in");
+  assert.equal(r.lowPointDistance.value, arc.low_point_distance_in);
+  approx(r.phase.value, phase);
+  assert.equal(observation.residuals.spinAxis.independentEvidenceEligible, false);
+  assert.equal(observation.residuals.clubPath.status, "COMPARABLE");
+  assert.equal(observation.residuals.lowPointDistance.status, "COMPARABLE");
+});
+
+test("CSV adapter preserves unknown conventions as reported and never invents missing geometry", () => {
+  const sparse = auditShots.map(row => ({ ...row, club: "Driver", attack_angle_deg: 2, club_path_deg: 1,
+    face_angle_deg: 1, dynamic_loft_deg: 12, spin_axis: 2, low_point_distance_cm: "5A", phase: 4 }));
+  const result = fromCsv(csv(sparse), { skipTechnical: true });
+  const first = result.evidence.reverse.observations.find(row => row.shotId.startsWith("1|"));
+  const readings = first.readings;
+  assert.equal(first.assumptions.clubFamily, "wood");
+  assert.equal(first.approvedReferences.category, "drv");
+  assert.equal(first.geometryBounds.status, "FEASIBLE");
+  assert.equal(readings.swingPlane, undefined);
+  assert.equal(readings.swingDirection, undefined);
+  assert.equal(readings.lowPointDistance.reported.unit, "cm");
+  assert.equal(readings.lowPointDistance.reported.value, 5);
+  assert.equal(readings.lowPointDistance.value, null);
+  assert.equal(readings.lowPointDistance.reported.quality, "UNVERIFIED_CONVENTION");
+  assert.equal(first.residuals.lowPointDistance.independentEvidenceEligible, false);
+  assert.equal(readings.spinAxis.reported.provenance, "unknown");
+  assert.equal(readings.spinAxis.value, null);
+  assert.equal(readings.phase.value, null);
+  assert.equal(readings.spinLoft.reported.provenance, "derived_by_app");
+  assert.equal(readings.spinLoft.reported.convention, "vertical_loft_minus_attack");
+  assert.equal(readings.faceToPath.reported.provenance, "derived_by_app");
+  assert.equal(readings.smashFactor.reported.provenance, "derived_by_app");
+  const wedge = fromCsv(csv(sparse.map(row => ({ ...row, club: "PW" }))), { skipTechnical: true });
+  assert.equal(wedge.physicsInputs[0].clubCategory, "wedge");
+  assert.equal(wedge.physicsInputs[0].clubFamily, "wedge");
+});
+
+test("CSV to focus uses independent V2-A relevance and competing constrained geometry without Phase 3B attribution", () => {
+  const input = auditShots.map((row, i) => ({
+    ...row, ball_speed: i < 5 ? 100 + i / 10 : 120 + i / 10, club_speed: i < 5 ? 74 : 88,
+    attack_angle_deg: -4, club_path_deg: 1, swing_plane_deg: 60,
+    carry_source: "measured", carry_independent_of_inputs: "true",
+    ball_speed_provenance: "measured", ball_speed_independent_of_inputs: "true",
+    club_speed_provenance: "measured", club_speed_independent_of_inputs: "true",
+  }));
+  const result = fromCsv(csv(input), { skipTechnical: true });
+  const carry = result.priorities.find(priority => priority.domain === "carryConsistency");
+  assert.deepEqual(Object.keys(result.technicalAssessments), []);
+  const speed = carry.focus.evidenceLedPossibleFactors.find(item => item.id === "clubSpeed");
+  assert.equal(speed.label, "POSSIBLE_FACTOR");
+  assert.equal(speed.physics.dataSupported, true);
+  assert.ok(speed.physics.observations.some(item => item.status === "DATA_SUPPORTED_RELEVANCE" && item.referenceId));
+  assert.equal(carry.focus.primaryFactor, null);
+  assert.equal(carry.focus.contributingFactors.length, 0);
+  assert.equal(carry.focus.impactFactors.length, 0);
+  assert.ok(carry.focus.possibleFactors.some(item => item.id === "centeredness"));
+  assert.ok(carry.focus.launchEvidence.find(item => item.id === "ballSpeed").dataSupported);
+  const direction = carry.focus.geometryFactors.find(item => item.id === "swingDirection");
+  assert.ok(direction.physics.conditional.some(item => item.method === "inferSwingDirection" && item.alternatives.length === 1));
+  assert.equal(result.evidence.reverse.observations[0].readings.swingDirection, undefined);
+});
+
+test("CSV to focus retains competing inverse branches when Phase 3B cannot support an association", () => {
+  const spinLoft = Math.acos(Math.cos(10 * Math.PI / 180) * Math.cos(2 * Math.PI / 180)) * 180 / Math.PI;
+  const input = auditShots.map((row, i) => {
+    const { club_speed, ...withoutClubSpeed } = row;
+    return { ...withoutClubSpeed, ball_speed: i < 5 ? 100 + i / 10 : 120 + i / 10,
+      attack_angle_deg: 0, club_path_deg: 0, dynamic_loft_deg: 10, face_reference: "local",
+      spin_loft: spinLoft, spin_loft_provenance: "measured", spin_loft_independent_of_inputs: "true",
+      spin_loft_convention: "angle_between_delivery_vectors",
+      carry_source: "measured", carry_independent_of_inputs: "true",
+      ball_speed_provenance: "measured", ball_speed_independent_of_inputs: "true",
+    };
+  });
+  const result = fromCsv(csv(input), {});
+  assert.equal(result.technicalAssessments["7 Iron:carry"].supported.length, 0);
+  const carry = result.priorities.find(priority => priority.domain === "carryConsistency");
+  const face = carry.focus.evidenceLedPossibleFactors.find(item => item.id === "faceAngle");
+  const alternative = face.physics.conditional.find(item => item.method === "inverse3DSpinLoft");
+  assert.equal(face.label, "POSSIBLE_FACTOR");
+  assert.equal(alternative.status, "MULTIPLE_SOLUTIONS");
+  approx(alternative.alternatives[0].value, -2);
+  approx(alternative.alternatives[1].value, 2);
+  assert.equal(carry.focus.primaryFactor, null);
+  assert.equal(carry.focus.contributingFactors.length, 0);
+  assert.equal(result.evidence.reverse.observations[0].readings.faceAngle, undefined);
+});
+
+test("A V2-A direct comparison can contribute without Phase 3B and an unsupported possibility remains separate", () => {
+  const shots = [shot("1", { clubSpeed: reading(90, "mph"), ballSpeed: reading(119, "mph") }),
+    shot("2", { clubSpeed: reading(95, "mph"), ballSpeed: reading(132, "mph") })];
+  const result = decide({ problems: [{ ...a, domain: "distanceEfficiency" }],
+    physics: { shots, problems: [{ ...carryProblem, metric: "ballSpeed" }],
+      comparisons: [{ shotId: "1", referenceId: "2", comparable: true }] } });
+  const focus = result.priorities[0].focus;
+  assert.equal(focus.primaryFactor, null);
+  assert.equal(focus.contributingFactors[0].id, "clubSpeed");
+  assert.equal(focus.impactFactors[0].label, "CONTRIBUTING_FACTOR");
+  assert.ok(focus.possibleFactors.some(item => item.id === "centeredness"));
+});
+
+test("Conflicting duplicate CSV provenance is retained without lending independent support", () => {
+  const first = { ...auditShots[0], shot: 100, spin_axis: 7, spin_axis_provenance: "measured",
+    spin_axis_independent_of_inputs: "yes", spin_axis_convention: "dplane_tilt" };
+  const duplicate = { ...first, shot: 101, spin_axis_provenance: "calculated_by_device" };
+  const result = fromCsv(csv([...auditShots, first, duplicate]), { skipTechnical: true });
+  const input = result.physicsInputs.find(shot => shot.id.startsWith("100|")).measurements.spinAxis;
+  assert.equal(input.quality, "CONFLICTING_DUPLICATE_METADATA");
+  assert.equal(input.independentOfInputs, false);
+  assert.equal(input.alternatives.length, 2);
+  assert.equal(result.physicsInputs.some(shot => shot.id.startsWith("101|")), false);
 });

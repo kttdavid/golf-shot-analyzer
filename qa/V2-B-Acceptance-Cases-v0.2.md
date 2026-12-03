@@ -74,6 +74,8 @@ Use the existing V2-A modules and their documented input contracts. Do not dupli
 | B42 | Input reordered, repeated evaluations of same fully resolved facts | Deterministic decisions and traceable shot IDs; no random or AI output |
 | B43 | Existing baseline check | All existing tests, including 79 physics tests and 864 generated scenarios at baseline, continue to pass; no existing UI, benchmark, analysis flow or deployment changes |
 
+The final standalone CSV fixtures also check all four geometry parameters with a declared phase, left-handed sign conversion, device-calculated versus measured provenance, missing and unverified geometry, conflicting duplicate annotations, and competing inverse branches and data-supported Possible Factors when Phase 3B establishes no association.
+
 ## D. Owner-approved B44–B49 acceptance cases
 
 | ID | Input | Expected |

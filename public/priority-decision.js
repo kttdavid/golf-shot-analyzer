@@ -204,25 +204,52 @@
     }).sort(byId) };
   }
 
+  function physicsSupport(records) {
+    const distinct = rows => [...new Map(rows.map(row => [JSON.stringify(row), row])).values()];
+    const mechanisms = records.flatMap(record => record.mechanisms.map(mechanism => ({ ...mechanism, problemId: record.problemId })));
+    const observations = distinct(mechanisms.flatMap(mechanism => mechanism.relevance.observations.map(row => ({
+      ...row, mechanism: mechanism.id, problemId: mechanism.problemId,
+    }))));
+    const conditional = distinct(mechanisms.flatMap(mechanism => mechanism.relevance.constraints.filter(constraint =>
+      ['FEASIBLE', 'CONDITIONAL_INTERVAL', 'CONDITIONAL_REFERENCE_SCENARIOS'].includes(constraint.status)
+      || ['OK', 'MULTIPLE_SOLUTIONS'].includes(constraint.status) && constraint.alternatives?.length)));
+    const comparisons = distinct(records.flatMap(record => record.comparisons));
+    const outcomePairs = comparisons.filter(pair => pair.scope === 'OBSERVED_OUTCOME');
+    const direct = outcomePairs.filter(pair => pair.status === 'SUPPORTED');
+    const directions = unique(direct.map(pair => -Math.sign(pair.factorDelta)).filter(Boolean));
+    const opposed = outcomePairs.some(pair => pair.status === 'COUNTEREXAMPLE') || directions.length > 1;
+    return { observations, conditional, comparisons, checks: distinct(mechanisms.flatMap(mechanism => mechanism.checks)),
+      dataSupported: observations.some(row => row.status === 'DATA_SUPPORTED_RELEVANCE'),
+      contextual: observations.some(row => ['LOCAL_LAUNCH_RESPONSE_RELEVANCE', 'RELEVANT_CHANNEL_FACTOR_UNMEASURED',
+        'FACTOR_CHANGE_DIRECTION_UNRESOLVED'].includes(row.status)),
+      aligned: directions.length === 1 && !opposed, opposed };
+  }
+
   function focus(priority, inferred, context, facts) {
     const evidence = inferred.filter(outcome => priority.memberIds.includes(outcome.id)).flatMap(outcome =>
       outcome.candidates.map(candidate => ({ ...candidate, problemId: outcome.id })));
     const factors = unique([...evidence.map(item => item.factor), ...context.map(item => item.factor)]);
     const evaluated = factors.filter(factor => impacts.has(factor) || geometry.has(factor)).map(id => {
       const records = evidence.filter(item => item.factor === id);
+      const physics = physicsSupport(records);
       const declared = context.filter(item => item.factor === id);
       const directions = declared.flatMap(item => item.directions ?? []);
       const opposed = directions.some(value => directions.some(other => value.field === other.field && value.sign * other.sign < 0));
       const veto = opposed || declared.some(item => item.alignment === 'conflicting' || item.relevant === false);
-      const positive = declared.some(item => item.relevant === true && item.alignment === 'aligned' && item.potentialImpact === 'supported');
+      const positive = physics.aligned || declared.some(item => item.relevant === true && item.alignment === 'aligned' && item.potentialImpact === 'supported');
       const supported = records.some(item => ['ISOLATED_PRIMARY_FACTOR', 'COMPARISON_SUPPORTED_ASSOCIATION'].includes(item.level))
         || declared.some(item => item.associationSupported === true);
       const isolated = (records.some(item => item.level === 'ISOLATED_PRIMARY_FACTOR')
-        || declared.some(item => item.isolated === true)) && priority.memberIds.length === 1;
+        || declared.some(item => item.isolated === true)) && priority.memberIds.length === 1 && !physics.opposed;
       const possible = records.length > 0 || declared.some(item => item.physicallyPossible === true && item.relevant === true);
-      return { id, evidence: records, context: declared, veto, selectable: positive && (supported || possible) && !veto,
-        label: isolated ? 'PRIMARY_FACTOR' : supported ? 'CONTRIBUTING_FACTOR' : 'POSSIBLE_FACTOR', possible };
+      return { id, evidence: records, physics, context: declared, veto,
+        selectable: positive && (supported || possible) && !veto && !physics.opposed, supported, isolated, possible };
     });
+    const associated = evaluated.filter(item => impacts.has(item.id) && item.supported && !item.veto);
+    const primaryId = associated.length === 1 && associated[0].isolated ? associated[0].id : null;
+    for (const item of evaluated) {
+      item.label = item.id === primaryId ? 'PRIMARY_FACTOR' : item.supported ? 'CONTRIBUTING_FACTOR' : 'POSSIBLE_FACTOR';
+    }
     const selectable = evaluated.filter(item => impacts.has(item.id) && item.selectable);
     const ranking = select(selectable, 2, (a, b) => ({ order: factFor(facts, a.id, b.id, 'preference') ?? null,
       criterion: 'SUPPORTED_FACTOR_PREFERENCE' }));
@@ -241,11 +268,15 @@
       rank += tier.length;
       return result;
     });
-    return { impactFactors, ranking, unrankedFactors: selectable.filter(item => !impactFactors.some(factor => factor.id === item.id && factor.rank != null)),
+    const possibleFactors = evaluated.filter(item => impacts.has(item.id) && !item.veto && item.possible && !item.supported);
+    const launchIds = unique(evidence.filter(item => item.layer === 'ball_launch').map(item => item.factor));
+    return { impactFactors, ranking, primaryFactor: associated.find(item => item.id === primaryId) ?? null,
+      contributingFactors: associated.filter(item => item.id !== primaryId),
+      unrankedFactors: selectable.filter(item => !impactFactors.some(factor => factor.id === item.id && factor.rank != null)),
       geometryFactors: evaluated.filter(item => geometry.has(item.id) && !item.veto && item.possible),
-      possibleFactors: evaluated.filter(item => impacts.has(item.id) && !item.veto && item.possible
-        && (!impactFactors.some(factor => factor.id === item.id) || item.label === 'POSSIBLE_FACTOR'))
-        .map(item => ({ ...item, label: 'POSSIBLE_FACTOR' })),
+      possibleFactors, evidenceLedPossibleFactors: possibleFactors.filter(item =>
+        item.physics.dataSupported || item.physics.contextual || item.physics.conditional.length),
+      launchEvidence: launchIds.map(id => ({ id, ...physicsSupport(evidence.filter(item => item.factor === id)) })),
       evaluated };
   }
 

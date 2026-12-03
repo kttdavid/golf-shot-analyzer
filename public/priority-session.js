@@ -144,27 +144,6 @@
     return { problems, assessmentCoverage, directions, alignments: alignObservations(observations) };
   }
 
-  const measurementFields = {
-    carry: ['carry', 'yd'], offline: ['offline', 'yd'], launch_dir: ['launchDirection', 'deg'], spin_axis: ['spinAxis', 'deg'],
-    apex: ['apex', 'ft'], launch: ['launchAngle', 'deg'], spin: ['spinRate', 'rpm'], ball_speed: ['ballSpeed', 'mph'],
-    club_speed: ['clubSpeed', 'mph'], path: ['clubPath', 'deg', 'target_line_yaw'],
-    aoa: ['attackAngle', 'deg', 'impact_elevation'], face_angle: ['faceAngle', 'deg'], dyn_loft: ['dynamicLoft', 'deg'],
-    impact_offset: ['strikeOffset', 'mm'], impact_height: ['strikeHeight', 'mm'],
-    swing_dir: ['swingDirection', 'deg'], swing_plane: ['swingPlane', 'deg'], swing_radius: ['swingRadius', 'in'],
-  };
-
-  function physicsShots(clubs, handedness) {
-    return clubs.flatMap(({ club, rows }) => rows.map(row => ({
-      id: row.id, club, clubId: club, handedness, frame: 'app_normalized', faceReference: row.faceReference ?? 'unknown',
-      measurements: Object.fromEntries(Object.entries(measurementFields).flatMap(([field, [key, unit, convention]]) => {
-        if (!trusted(row, field)) return [];
-        // Existing normalized values do not themselves establish an independent
-        // device channel. Retain the observations without fabricating provenance.
-        return [[key, { value: row[field], unit, convention, provenance: 'unknown' }]];
-      })),
-    })));
-  }
-
   function interpreted(technical, problems) {
     const factorContexts = [], scenarios = [], linked = [];
     for (const problem of problems) {
@@ -225,14 +204,14 @@
     });
   }
 
-  function decideSession({ clubs, decision, settings, handedness, phase3bContexts, physics, ...options }) {
+  function decideSession({ clubs, decision, settings, handedness, phase3bContexts = [], clubCategoryFor, physics, ...options }) {
     const input = assessmentInputs(clubs, decision, settings);
     const technical = phase3bContexts?.length ? window.Phase3B.evaluate({
       ...decision, priorities: decision.observations.filter(item => item.eligibleForPriority),
     }, phase3bContexts) : {};
     const evidence = interpreted(technical, input.problems);
     const mirror = handedness === 'left' ? -1 : 1;
-    const shots = physics?.shots ?? (['left', 'right'].includes(handedness) ? physicsShots(clubs, handedness) : []);
+    const shots = physics?.shots ?? (['left', 'right'].includes(handedness) ? window.PriorityCsv.physicsShots(clubs, handedness, phase3bContexts, clubCategoryFor) : []);
     const shotIds = new Set(shots.map(shot => shot.id));
     // Existing recommendations in app-normalized yaw are converted exactly once.
     const yaw = new Set(['faceAngle', 'clubPath']);
@@ -248,7 +227,7 @@
           direction: problem.metric === 'offline' ? mirror * problem.direction : problem.direction })),
         scenarios: [...scenarios, ...(physics?.scenarios ?? [])],
       } : undefined });
-    return { ...result, formalFindings: decision.findings, technicalAssessments: technical, interventionReferences: scenarios };
+    return { ...result, physicsInputs: shots, formalFindings: decision.findings, technicalAssessments: technical, interventionReferences: scenarios };
   }
 
   window.PrioritySession = Object.freeze({ decideSession });
