@@ -4,6 +4,8 @@ Companion to `V2-B-Priority-Decision-Specification-v0.2.md`.
 
 **Status:** Acceptance cases derived from approved product rules and examples. They were not individually approved as a test suite in the conversation. No new product principles or numerical thresholds are implied. Use synthetic fixtures, not claimed measured TrackMan sessions. Exact API names and fixture structure are implementation choices. The Bxx IDs below are new identifiers for traceability, not previously approved test IDs.
 
+**Owner update:** Section D now specifies the approved B44–B49 tests. The original supplied matrix is retained in Git at `217539e`.
+
 ## A. Executable numerical acceptance cases
 
 For B01–B08 use exactly ten valid per-shot Deviation Ratios. Inputs below are dimensionless synthetic ratios computed using an applicable pre-existing tolerance; not new golf benchmarks. Test cumulative counts in order Minor-or-above / Meaningful-or-above / Severe. Compare floating-point scores with ordinary numerical precision (not a golf tolerance).
@@ -23,11 +25,11 @@ B05–B07 reproduce the approved Q05 numerical example. B02–B04 and B08 are de
 
 **B09 — Official consistency and priority eligibility are separate.** Use a synthetic symmetric mean-band test with nine shots at 0 and one at +10, X=2 (illustrative unit). Mean=1, deviations 1 ×9 and 9, ratios 0.5 ×9 and 4.5. Official mean-band assessment fails, materiality L1, excess 0.35. Preserve the failure but do not select it as a priority. This fixture does not change any existing golf tolerance.
 
-**B10 — Invalid or absent ratio denominator.** An absent, zero or invalid allowed deviation, or missing measurement, does not produce an infinite score, fabricated zero, pass or L0. Preserve upstream status and report unresolved evaluation. For incomplete/non-ten-shot matrix inputs, report the unsupported applicability rather than using unapproved rounding/scaling. Do not alter existing assessment coverage.
+**B10 — Invalid or absent ratio denominator.** An absent, zero or invalid allowed deviation, or missing measurement, does not produce an infinite score, fabricated zero, pass or L0. Preserve upstream status and report unresolved evaluation. Use the valid denominator when original coverage passes, including non-ten-shot sets. Return insufficient coverage otherwise. Invalid supplied ratio rows remain unresolved.
 
 ## B. Policy acceptance cases with explicit context inputs
 
-These tests isolate approved decision logic. Supply existing assessment outputs, ten-shot ratios where applicable, and explicit comparison/alignment facts as test fixtures. Do not treat supplied relative impact or alignment facts as a new production scoring or inference algorithm. Exact scoring/derivation from raw CSV remains separate (Section D).
+These tests isolate approved decision logic. Supply existing assessment outputs, ten-shot ratios where applicable, and explicit comparison/alignment facts as test fixtures. Do not treat supplied relative impact or alignment facts as a new production scoring or inference algorithm. Section D also verifies the standalone adapter against normalized inputs from the existing CSV assessment path.
 
 | ID | Scenario | Expected result | Traceability |
 |---|---|---|---|
@@ -72,18 +74,16 @@ Use the existing V2-A modules and their documented input contracts. Do not dupli
 | B42 | Input reordered, repeated evaluations of same fully resolved facts | Deterministic decisions and traceable shot IDs; no random or AI output |
 | B43 | Existing baseline check | All existing tests, including 79 physics tests and 864 generated scenarios at baseline, continue to pass; no existing UI, benchmark, analysis flow or deployment changes |
 
-## D. Explicitly unresolved end-to-end cases
+## D. Owner-approved B44–B49 acceptance cases
 
-These are review/blocker cases, NOT executable numeric expectations beyond what is stated. Codex must not invent thresholds to turn them green. Report them as unresolved with minimal concrete decision needed. If a case is already resolved by an existing approved assessment, document the source and preserve it.
-
-| ID | Case | Missing decision |
-|---|---|---|
-| B44 | Raw CSV includes different outcome domains with different deviation units and comparable-looking excess scores | Approved per-outcome ratio/reference mapping and contextual cross-domain Performance Impact comparator |
-| B45 | Fewer/more than ten valid ratios, including partial measurement coverage | Applicability/scaling of new Materiality Matrix; existing coverage logic alone does not authorize new counts |
-| B46 | Partially overlapping shot groups and distinct outcomes, uncertain improvement alignment | Quantitative consolidation overlap and merged-materiality/ranking semantics |
-| B47 | Multiple plausible technical factors with similar evidence, uncertain intervention size | Approved quantitative relevance/potential-impact comparison and intervention assumptions; no arbitrary weights |
-| B48 | Complete tie after approved hierarchy, more candidates than remaining slots | Tie handling; deterministic serialization does not justify an arbitrary selection |
-| B49 | Categorical shot intention/pattern or asymmetric outcome reference lacks numeric tolerance | Approved materiality mapping or explicit use of existing assessment, not a fabricated Deviation Ratio |
+| ID | Input | Expected |
+| --- | --- | --- |
+| B44 | Existing 7 Iron CSV path. Five shots at 180 yd Carry / 25 yd Offline, five at 220 yd / zero Offline. Also test missing Offline on one shot and a decimal Landing boundary. | Carry ratios are 2. Landing ratios are 25/9 and zero. Same-scope excess proxies are 10 yd and 8 yd respectively, so Carry ranks first. Different valid populations leave the automatic comparison unresolved. Boundary ratio remains 1. |
+| B45 | Nine qualifying Carry readings, four Carry readings in ten accepted rows, and frequencies at 1, 30% and 70% and immediately beyond. | Existing coverage gates remain. Apply exact count fractions independently to cumulative severity counts. A single affected shot is always Isolated. |
+| B46 | Partially overlapping aligned L2 and L3 objectives, and the existing assessment output showing Landing misses associated with one repeatability wing. | Consolidate before ranking, deduplicate affected IDs, keep constituent judgments and use the highest known level. Keep unresolved observations unresolved within the group. No added scores. |
+| B47 | Existing Phase 3B two-factor association fixture with two severe Carry misses and no relative factor preference. Also test a supported directional Height comparison with an actual measured same-club peer. | Return up to two impact factors unranked, keep geometry separate, and withhold arbitrary intervention magnitudes. A supported counterfactual uses the observed peer's input value and reports only available V2-A model changes. |
+| B48 | One established leader, then two candidates tied for one remaining slot. Compare genuinely broader supported evidence and repeated IDs. | Retain the leader and expose the tied candidates and remaining slot. Deduplicate benefit references. No made-up order or third selection. |
+| B49 | Six of ten requested Draws with accurate landing, and ten 74.9 ft Apex readings against the 75–100 ft Medium band. | Preserve categorical Goal Match, Pattern, available observed deviation and official consistency. Keep materiality unresolved without an approved mapping. Do not make mismatch alone L2/L3. |
 
 ## Delivery expectations
 

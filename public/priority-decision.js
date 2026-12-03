@@ -9,13 +9,14 @@
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   const byId = (a, b) => order(a.id, b.id);
   const unique = values => [...new Set(values)].sort(order);
-  const frequency = count => count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : count <= 7 ? 3 : 4;
+  const frequency = (count, total) => count === 0 ? 0 : count === 1 ? 1
+    : count * 10 <= 3 * total ? 2 : count * 10 <= 7 * total ? 3 : 4;
   const level = value => ['L0', 'L1', 'L2', 'L3'].includes(value);
   const eligible = value => ['L2', 'L3'].includes(value);
   const sign = value => [-1, 0, 1].includes(value);
   const established = value => level(value?.level) && typeof value.source === 'string' && value.source.length > 0;
 
-  function evaluateMateriality(entries) {
+  function evaluateMateriality(entries, { minimum = 1 } = {}) {
     const ratios = (entries ?? []).map(entry => {
       const { shotId, deviation, allowedDeviation } = entry ?? {};
       const ratio = Object.hasOwn(entry ?? {}, 'ratio') ? (deviation == null && allowedDeviation == null ? entry.ratio : null)
@@ -25,20 +26,22 @@
     }).sort((a, b) => order(a.shotId, b.shotId));
     const invalid = ratios.some(row => typeof row.shotId !== 'string' || !row.shotId || row.ratio == null)
       || unique(ratios.map(row => row.shotId)).length !== ratios.length;
-    if (invalid || ratios.length !== 10) return {
-      status: invalid ? 'INVALID_RATIO_INPUT' : 'UNSUPPORTED_COVERAGE', level: null, excess: null, ratios,
+    if (invalid || ratios.length < minimum || ratios.length === 0) return {
+      status: invalid ? 'INVALID_RATIO_INPUT' : 'INSUFFICIENT_COVERAGE', level: null, excess: null,
+      evaluable: ratios.filter(row => row.ratio != null).length, minimum, ratios,
     };
     const counts = [1, 1.5, 2].map(edge => ratios.filter(row => row.ratio > edge).length);
-    const bands = counts.map(frequency);
+    const bands = counts.map(count => frequency(count, ratios.length));
     const levels = bands.map((band, column) => matrix[band][column]);
     const excess = ratios.map(row => Math.max(0, row.ratio - 1)).sort(order)
       .reduce((sum, value) => sum + value / ratios.length, 0);
     return { status: 'EVALUATED', level: 'L' + Math.max(...levels), counts, bands: bands.map(band => frequencies[band]),
-      levels: levels.map(value => 'L' + value), excess, ratios };
+      levels: levels.map(value => 'L' + value), excess, evaluable: ratios.length, minimum, ratios };
   }
 
   function detect(problem, intention) {
-    const { id, domain, assessment, ratios, assessmentMateriality } = problem;
+    const { id, domain, assessment, ratios, assessmentMateriality, minimum, impactProxy, intentionRelevant,
+      formalTypes, observation, benefits, findings, deviations } = problem;
     const shotIds = unique(problem.shotIds ?? []);
     const normalShot = intention?.mode === 'normal';
     const mismatch = domain === 'shotIntentionMismatch';
@@ -49,13 +52,14 @@
     else if (normalShot && heightOnly && problem.efficiencyEstablished !== true) status = 'EFFICIENCY_NOT_ESTABLISHED';
     else if (problem.established !== true) status = 'PERFORMANCE_PROBLEM_NOT_ESTABLISHED';
 
-    const materiality = ratios != null ? evaluateMateriality(ratios)
+    const materiality = ratios != null ? evaluateMateriality(ratios, { minimum })
       : established(assessmentMateriality) ? { ...assessmentMateriality, status: 'EXISTING_ASSESSMENT', excess: null }
         : { status: 'UNRESOLVED_REFERENCE', level: null, excess: null };
     status ??= eligible(materiality.level) ? 'ELIGIBLE' : materiality.level === 'L1' ? 'MONITORING'
       : materiality.level === 'L0' ? 'NO_MATERIAL_PROBLEM' : 'UNRESOLVED_MATERIALITY';
-    return { id, domain, type: problem.type, assessment, shotIds, description: problem.description,
-      materiality, status, impactEstablished: problem.impactEstablished === true };
+    return { id, domain, type: problem.type, formalTypes, assessment, shotIds, description: problem.description,
+      materiality, status, impactProxy, intentionRelevant, observation, benefits: unique(benefits ?? []), findings, deviations,
+      impactEstablished: problem.impactEstablished === true };
   }
 
   // Facts compare the named endpoints. A repeated contradictory fact cannot
@@ -67,25 +71,36 @@
       if (fact.a === a && fact.b === b) return [value];
       return fact.a === b && fact.b === a ? [-value] : [];
     });
-    return new Set(values).size === 1 ? values[0] : null;
+    return !values.length ? undefined : new Set(values).size === 1 ? values[0] : null;
   }
 
   function compare(a, b, facts) {
-    const impact = factFor(facts, a.id, b.id, 'impact');
-    if (impact !== 0) return { order: impact, criterion: 'PERFORMANCE_IMPACT' };
+    const comparable = a.impactProxy && a.impactProxy.scope === b.impactProxy?.scope;
+    const suppliedImpact = factFor(facts, a.id, b.id, 'impact');
+    const impact = suppliedImpact === undefined && comparable ? order(a.impactProxy.value, b.impactProxy.value) : suppliedImpact ?? null;
+    if (impact !== 0) return { order: impact, criterion: 'PERFORMANCE_IMPACT',
+      source: suppliedImpact === undefined && comparable ? 'YARD_EXCESS_PROXY' : 'CONTEXT_FACT' };
     const materiality = order(a.materiality.level, b.materiality.level);
     if (materiality) return { order: materiality, criterion: 'MATERIALITY' };
-    const intention = factFor(facts, a.id, b.id, 'intention');
+    const suppliedIntention = factFor(facts, a.id, b.id, 'intention');
+    const intention = suppliedIntention === undefined && typeof a.intentionRelevant === 'boolean'
+      && typeof b.intentionRelevant === 'boolean' ? order(a.intentionRelevant, b.intentionRelevant) : suppliedIntention ?? null;
     if (intention !== 0) return { order: intention, criterion: 'PLAYER_INTENTION' };
     const excessComparable = facts.filter(fact => fact.a === a.id && fact.b === b.id || fact.a === b.id && fact.b === a.id)
       .some(fact => fact.excessComparable === true);
-    const severity = excessComparable && Number.isFinite(a.materiality.excess) && Number.isFinite(b.materiality.excess)
+    const severity = (excessComparable || comparable) && Number.isFinite(a.materiality.excess) && Number.isFinite(b.materiality.excess)
       ? order(a.materiality.excess, b.materiality.excess)
       : factFor(facts, a.id, b.id, 'severityFrequency');
-    if (severity !== 0) return { order: severity, criterion: 'SEVERITY_FREQUENCY' };
+    if (severity !== 0) return { order: severity ?? null, criterion: 'SEVERITY_FREQUENCY' };
     const types = ['PATTERN_PROBLEM', 'CONSISTENCY_PROBLEM'];
-    if (!types.includes(a.type) || !types.includes(b.type)) return { order: null, criterion: 'PROBLEM_TYPE' };
-    return { order: order(types.indexOf(a.type), types.indexOf(b.type)), criterion: 'PROBLEM_TYPE' };
+    const type = types.includes(a.type) && types.includes(b.type) ? order(types.indexOf(a.type), types.indexOf(b.type))
+      : a.type === b.type ? 0 : null;
+    if (type !== 0) return { order: type, criterion: 'PROBLEM_TYPE' };
+    const aBenefits = a.benefits ?? [], bBenefits = b.benefits ?? [];
+    const superset = (left, right) => right.length > 0 && left.length > right.length && right.every(id => left.includes(id));
+    if (superset(aBenefits, bBenefits)) return { order: 1, criterion: 'BROADER_SUPPORTED_BENEFIT' };
+    if (superset(bBenefits, aBenefits)) return { order: -1, criterion: 'BROADER_SUPPORTED_BENEFIT' };
+    return { order: 0, criterion: 'APPROVED_CRITERIA_TIED' };
   }
 
   function select(items, limit, comparePair, singleReady = () => true) {
@@ -98,7 +113,7 @@
     const relation = (a, b) => lookup.get(JSON.stringify([a.id, b.id]));
     let remaining = [...items];
     const tiers = [];
-    let unresolved = null;
+    let unresolved = null, tiedCandidates = [];
     while (remaining.length && limit > 0) {
       const top = remaining.filter(a => remaining.every(b => a === b || relation(a, b) >= 0 && relation(a, b) != null));
       if (!top.length) {
@@ -109,6 +124,7 @@
       }
       if (top.length > limit) {
         unresolved = 'TIE_AT_SELECTION_BOUNDARY';
+        tiedCandidates = top;
         break;
       }
       if (items.length === 1 && !singleReady(top[0])) {
@@ -119,10 +135,10 @@
       remaining = remaining.filter(item => !top.includes(item));
       limit -= top.length;
     }
-    return { tiers, comparisons, unresolved, remainingIds: remaining.map(item => item.id) };
+    return { tiers, comparisons, unresolved, tiedCandidates, remainingSelectionSlots: limit, remainingIds: remaining.map(item => item.id) };
   }
 
-  function consolidate(detections, alignments, groupAssessments) {
+  function consolidate(detections, alignments) {
     const lookup = new Map(detections.map(item => [item.id, item]));
     const pairKey = (a, b) => JSON.stringify(unique([a, b]));
     const relations = new Map();
@@ -167,17 +183,24 @@
       const identical = reasons.length === 1 && reasons[0] === 'SAME_PROBLEM'
         && members.every(member => JSON.stringify(member.shotIds) === JSON.stringify(first.shotIds)
           && JSON.stringify(member.materiality) === JSON.stringify(first.materiality));
-      const matching = groupAssessments.filter(group => JSON.stringify(unique(group.memberIds ?? [])) === JSON.stringify(ids));
-      const group = matching.length === 1 ? matching[0] : null;
-      const materiality = established(group?.materiality)
-        ? { ...group.materiality, status: 'ESTABLISHED_GROUP_ASSESSMENT', excess: null }
-        : identical ? first.materiality : { level: null, excess: null, status: 'UNRESOLVED_MERGED_MATERIALITY' };
+      const highest = members.map(member => member.materiality.level).filter(level).sort(order).at(-1);
+      const materiality = identical ? first.materiality : { level: highest ?? null, excess: null,
+        status: highest ? 'HIGHEST_CONSTITUENT_LEVEL' : 'UNRESOLVED_REFERENCE' };
+      const proxies = members.filter(member => member.impactProxy);
+      const proxy = proxies[0]?.impactProxy;
+      const impactProxy = proxies.every(member => member.impactProxy.scope === proxy.scope && member.impactProxy.value === proxy.value)
+        ? proxy : null;
       const status = eligible(materiality.level) ? 'ELIGIBLE' : materiality.level === 'L1' ? 'MONITORING'
         : materiality.level === 'L0' ? 'NO_MATERIAL_PROBLEM' : 'UNRESOLVED_MATERIALITY';
       return { id: 'group:' + JSON.stringify(ids), memberIds: ids, members, reasons, materiality, status,
         shotIds: unique(members.flatMap(member => member.shotIds)),
-        type: members.every(member => member.type === first.type) ? first.type : null,
-        impactEstablished: group?.impactEstablished === true || identical && members.some(member => member.impactEstablished) };
+        formalTypes: unique(members.flatMap(member => member.formalTypes ?? (member.type ? [member.type] : []))),
+        type: members.some(member => member.type === 'CONSISTENCY_PROBLEM') ? 'CONSISTENCY_PROBLEM'
+          : members.some(member => member.type === 'PATTERN_PROBLEM') ? 'PATTERN_PROBLEM' : null,
+        intentionRelevant: members.some(member => member.intentionRelevant === true) ? true
+          : members.every(member => member.intentionRelevant === false) ? false : undefined,
+        benefits: unique(members.flatMap(member => member.benefits ?? [])), impactProxy,
+        impactEstablished: members.some(member => member.impactEstablished) };
     }).sort(byId) };
   }
 
@@ -188,37 +211,56 @@
     const evaluated = factors.filter(factor => impacts.has(factor) || geometry.has(factor)).map(id => {
       const records = evidence.filter(item => item.factor === id);
       const declared = context.filter(item => item.factor === id);
-      const veto = declared.some(item => item.alignment === 'conflicting' || item.relevant === false);
+      const directions = declared.flatMap(item => item.directions ?? []);
+      const opposed = directions.some(value => directions.some(other => value.field === other.field && value.sign * other.sign < 0));
+      const veto = opposed || declared.some(item => item.alignment === 'conflicting' || item.relevant === false);
       const positive = declared.some(item => item.relevant === true && item.alignment === 'aligned' && item.potentialImpact === 'supported');
-      const supported = records.some(item => ['ISOLATED_PRIMARY_FACTOR', 'COMPARISON_SUPPORTED_ASSOCIATION'].includes(item.level));
-      const isolated = records.some(item => item.level === 'ISOLATED_PRIMARY_FACTOR') && priority.memberIds.length === 1;
+      const supported = records.some(item => ['ISOLATED_PRIMARY_FACTOR', 'COMPARISON_SUPPORTED_ASSOCIATION'].includes(item.level))
+        || declared.some(item => item.associationSupported === true);
+      const isolated = (records.some(item => item.level === 'ISOLATED_PRIMARY_FACTOR')
+        || declared.some(item => item.isolated === true)) && priority.memberIds.length === 1;
       const possible = records.length > 0 || declared.some(item => item.physicallyPossible === true && item.relevant === true);
       return { id, evidence: records, context: declared, veto, selectable: positive && (supported || possible) && !veto,
         label: isolated ? 'PRIMARY_FACTOR' : supported ? 'CONTRIBUTING_FACTOR' : 'POSSIBLE_FACTOR', possible };
     });
-    const ranking = select(evaluated.filter(item => impacts.has(item.id) && item.selectable), 2,
-      (a, b) => ({ order: factFor(facts, a.id, b.id, 'preference'), criterion: 'SUPPORTED_FACTOR_PREFERENCE' }));
-    const impactFactors = ranking.tiers.flat();
-    return { impactFactors, ranking, geometryFactors: evaluated.filter(item => geometry.has(item.id) && !item.veto && item.possible),
+    const selectable = evaluated.filter(item => impacts.has(item.id) && item.selectable);
+    const ranking = select(selectable, 2, (a, b) => ({ order: factFor(facts, a.id, b.id, 'preference') ?? null,
+      criterion: 'SUPPORTED_FACTOR_PREFERENCE' }));
+    if (ranking.unresolved === 'UNRESOLVED_COMPARISON' && ranking.remainingIds.length <= ranking.remainingSelectionSlots
+      && ranking.comparisons.filter(pair => ranking.remainingIds.includes(pair.a) && ranking.remainingIds.includes(pair.b))
+        .every(pair => !pair.order)) {
+      const tier = selectable.filter(item => ranking.remainingIds.includes(item.id));
+      ranking.tiers.push(tier);
+      ranking.remainingSelectionSlots -= tier.length;
+      ranking.remainingIds = [];
+      ranking.unresolved = null;
+    }
+    let rank = 1;
+    const impactFactors = ranking.tiers.flatMap(tier => {
+      const result = tier.map(item => ({ ...item, rank: tier.length === 1 ? rank : null }));
+      rank += tier.length;
+      return result;
+    });
+    return { impactFactors, ranking, unrankedFactors: selectable.filter(item => !impactFactors.some(factor => factor.id === item.id && factor.rank != null)),
+      geometryFactors: evaluated.filter(item => geometry.has(item.id) && !item.veto && item.possible),
       possibleFactors: evaluated.filter(item => impacts.has(item.id) && !item.veto && item.possible
-        && (!impactFactors.includes(item) || item.label === 'POSSIBLE_FACTOR'))
+        && (!impactFactors.some(factor => factor.id === item.id) || item.label === 'POSSIBLE_FACTOR'))
         .map(item => ({ ...item, label: 'POSSIBLE_FACTOR' })),
       evaluated };
   }
 
-  function decide({ problems = [], intention, comparisons = [], alignments = [], groupAssessments = [],
-    factorContexts = [], factorComparisons = [], physics } = {}) {
+  function decide({ problems = [], intention, comparisons = [], alignments = [],
+    factorContexts = [], factorComparisons = [], physics, assessmentCoverage = [] } = {}) {
     const allIds = problems.map(problem => problem.id);
     if (allIds.some(id => typeof id !== 'string' || !id || id.startsWith('group:')) || unique(allIds).length !== allIds.length) {
       return { status: 'INVALID_PROBLEM_IDS', priorities: [] };
     }
     const detections = problems.map(problem => detect(problem, intention)).sort(byId);
-    const combined = consolidate(detections.filter(item => item.status === 'ELIGIBLE'), alignments, groupAssessments);
+    const combined = consolidate(detections.filter(item => ['ELIGIBLE', 'MONITORING', 'UNRESOLVED_MATERIALITY'].includes(item.status)), alignments);
     const candidates = combined.candidates.filter(item => item.status === 'ELIGIBLE');
-    // An aligned but unassessed objective can change who belongs in the top two.
-    const unresolvedConsolidation = combined.unresolved.length || combined.candidates.some(item => item.status === 'UNRESOLVED_MATERIALITY');
-    const ranking = unresolvedConsolidation
-      ? { tiers: [], comparisons: [], unresolved: 'UNRESOLVED_CONSOLIDATION', remainingIds: candidates.map(item => item.id) }
+    const ranking = combined.unresolved.length
+      ? { tiers: [], comparisons: [], unresolved: 'UNRESOLVED_CONSOLIDATION', remainingIds: candidates.map(item => item.id),
+        tiedCandidates: [], remainingSelectionSlots: 2 }
       : select(candidates, 2, (a, b) => compare(a, b, comparisons), item => item.impactEstablished);
     let evidence = null;
     if (physics) {
@@ -237,12 +279,20 @@
     const priorities = ranking.tiers.flatMap(tier => {
       const selected = tier.map(priority => ({ ...priority, rank: tier.length === 1 ? rank : null,
         focus: focus(priority, evidence?.reverse.outcomes ?? [],
-          factorContexts.filter(item => item.priorityId === priority.id),
+          factorContexts.filter(item => item.priorityId === priority.id || priority.memberIds.includes(item.priorityId)),
           factorComparisons.filter(item => item.priorityId === priority.id)) }));
       rank += tier.length;
       return selected;
     });
-    return { status: ranking.unresolved || detections.some(item => item.status === 'UNRESOLVED_MATERIALITY') ? 'UNRESOLVED' : 'RESOLVED',
+    const monitoring = detections.filter(item => item.status === 'MONITORING');
+    const unresolvedAssessments = [...detections.filter(item => item.status === 'UNRESOLVED_MATERIALITY'),
+      ...assessmentCoverage.filter(item => item.status === 'INSUFFICIENT_DATA')];
+    const status = ranking.unresolved || unresolvedAssessments.some(item => item.materiality?.status !== 'INSUFFICIENT_COVERAGE'
+      && item.status !== 'INSUFFICIENT_DATA') ? 'UNRESOLVED'
+      : unresolvedAssessments.length ? 'INSUFFICIENT_EVIDENCE' : priorities.length ? 'RESOLVED'
+        : monitoring.length ? 'MONITORING' : assessmentCoverage.some(item => item.status === 'ASSESSED') ? 'SATISFACTORY' : 'NOT_ASSESSED';
+    return { status, monitoring, unresolvedAssessments, assessmentCoverage,
+      tiedCandidates: ranking.tiedCandidates, remainingSelectionSlots: ranking.remainingSelectionSlots,
       detections, officialAssessments: detections.map(({ id, assessment }) => ({ id, assessment })),
       ...combined, ranking, priorities, evidence };
   }

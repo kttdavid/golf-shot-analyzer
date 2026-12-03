@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { arcGeometry, driverContact, ironLow } from "./fixtures/phase3b-evidence.mjs";
 
 const sandbox = { window: {} };
 for (const script of ["physics-dplane", "physics-swing-geometry", "physics-residuals", "physics-reverse-inference",
-  "physics-counterfactual", "priority-decision"]) {
+  "physics-counterfactual", "priority-decision", "priority-session"]) {
   runInNewContext(await readFile(new URL("../public/" + script + ".js", import.meta.url), "utf8"), sandbox);
 }
 const { decide, evaluateMateriality } = sandbox.window.PriorityDecision;
@@ -72,10 +73,11 @@ test("B09–B10 keep official failures and reject invalid or incomplete ratio se
     assert.equal(invalidResult.officialAssessments[0].assessment.verdict, "FAIL");
   }
   for (const count of [9, 11]) {
-    const unresolved = evaluateMateriality(rows(repeated(0.8, count)));
-    assert.equal(unresolved.status, "UNSUPPORTED_COVERAGE");
-    assert.equal(unresolved.excess, null);
+    const resolved = evaluateMateriality(rows(repeated(0.8, count)), { minimum: 4 });
+    assert.equal(resolved.status, "EVALUATED");
+    assert.equal(resolved.evaluable, count);
   }
+  assert.equal(evaluateMateriality(rows([0.8, 4]), { minimum: 4 }).status, "INSUFFICIENT_COVERAGE");
 });
 
 test("B11–B15 select zero, one or two distinct eligible outcomes", () => {
@@ -146,11 +148,10 @@ test("B26–B28 merge duplicate or aligned objectives and preserve unresolved al
   const aligned = { problems: [a, height], alignments: [{ a: "A", b: "B", reason: "ALIGNED_OBJECTIVE" }] };
   const pending = decide(aligned);
   assert.equal(pending.candidates[0].memberIds.length, 2);
-  assert.equal(pending.ranking.unresolved, "UNRESOLVED_CONSOLIDATION");
-  const establishedGroup = { memberIds: ["B", "A"], materiality: { level: "L2", source: "fixture_group_assessment" }, impactEstablished: true };
-  const resolved = decide({ ...aligned, groupAssessments: [establishedGroup] });
+  const resolved = decide({ ...aligned, problems: [a, { ...height, ratios: rows(major) }] });
   out(resolved, [groupId]);
   assert.equal(Array.from(resolved.priorities[0].shotIds).join(","), "1,2,3");
+  assert.equal(resolved.priorities[0].materiality.level, "L3");
   assert.equal(resolved.priorities[0].materiality.excess, null);
   assert.equal(decide({ ...aligned, alignments: [{ a: "A", b: "B", sharedPossibleFactor: "clubPath" }] }).candidates.length, 2);
 });
@@ -185,7 +186,9 @@ test("B32–B36 limit supported focus preferences, retain hypotheses and keep ge
   const single = decide({ problems: [a], factorContexts: [signal("A", "clubPath")] }).priorities[0].focus;
   assert.equal(single.impactFactors.length, 1);
   const unresolved = decide({ problems: [a], factorContexts: [signal("A", "clubPath"), signal("A", "faceAngle")] }).priorities[0].focus;
-  assert.equal(unresolved.impactFactors.length, 0);
+  assert.equal(unresolved.impactFactors.length, 2);
+  assert.ok(unresolved.impactFactors.every(item => item.rank === null));
+  assert.equal(unresolved.unrankedFactors.length, 2);
   assert.equal(unresolved.possibleFactors.length, 2);
 });
 
@@ -251,4 +254,158 @@ test("B40–B41 keep counterfactual outputs and incompatible references separate
   out(invalid, ["A"]);
   assert.equal(invalid.evidence.counterfactual.scenarios[0].status, "CONFLICTING_FACE_REFERENCE");
   assert.equal(invalid.priorities[0].focus.impactFactors.length, 0);
+});
+
+const element = () => ({
+  classList: { add() {}, remove() {}, toggle() {} },
+  style: {}, dataset: {}, setAttribute() {}, addEventListener() {}, querySelectorAll() { return []; },
+});
+Object.assign(sandbox, {
+  document: { getElementById: element, createElement: element, querySelectorAll: () => [], addEventListener() {} },
+  localStorage: { getItem() { return null; }, setItem() {} },
+});
+sandbox.window.addEventListener = () => {};
+for (const script of ["shot-model", "phase3a", "phase3b", "app"]) {
+  runInNewContext(await readFile(new URL("../public/" + script + ".js", import.meta.url), "utf8"), sandbox);
+}
+const fromCsv = runInNewContext(`(csv, options) => {
+  level = options.level ?? 'mid'; hand = options.hand ?? 'right'; club = null;
+  shape = options.shape ?? null; traj = options.height ?? null; mode = shape || traj ? 'specific' : 'normal';
+  knowledge(prepareShots(parseCsv(csv)).shots, { outcomesOnly: true });
+  const clubs = outcomeInputs(), decision = phase3aDecision();
+  const settings = { carryFraction: CONSISTENCY_RULES.carryFraction, landingFraction: ACCURACY_LIMITS.landingFraction,
+    intent: { shape, height: { low: 'low', mid: 'medium', high: 'high' }[traj] } };
+  const phase3bContexts = clubs.map(({ official, rows }) => ({
+    club: official.club, clubClass: cat(official.club), wedge: radCat(official.club) === 'wedge',
+    flightLimits: window.Phase3A.V1, lateralEvidence: window.Phase3A.lateralEvidence,
+    startBoundary: PATTERN_LIMITS.startDegrees, curveBoundary: PATTERN_LIMITS.spinAxisDegrees,
+    landingFraction: ACCURACY_LIMITS.landingFraction, strikeZone: strikeZone(official.club),
+    evaluateConsistency, consistency: official.consistency, radiusReference: RADREF[radCat(official.club)], rows,
+  }));
+  return window.PrioritySession.decideSession({ clubs, decision, settings, handedness: hand, phase3bContexts });
+}`, sandbox);
+const csv = shots => {
+  const keys = [...new Set(shots.flatMap(Object.keys))];
+  return [keys.join(","), ...shots.map(shot => keys.map(key => shot[key] ?? "").join(","))].join("\n");
+};
+const auditShots = Array.from({ length: 10 }, (_, i) => ({
+  shot: i + 1, club: "7 Iron", carry: i < 5 ? 180 : 220, offline: i < 5 ? 25 : 0,
+  launch_direction: 0, spin_axis: 0, height_ft: 82, club_speed: 80, ball_speed: 115 + i / 10,
+}));
+
+test("B44 derives reference ratios and the same-scope yard-excess comparator from the official pipeline", () => {
+  const result = fromCsv(csv(auditShots), {});
+  out(result, ["7 Iron:carry", "7 Iron:landing"]);
+  const [carry, landing] = result.priorities;
+  assert.equal(carry.assessment.status, "FAIL");
+  assert.equal(landing.assessment.verdict, "fail");
+  assert.equal(carry.materiality.level, "L3");
+  assert.equal(landing.materiality.level, "L3");
+  assert.ok(carry.materiality.ratios.every(row => row.ratio === 2));
+  approx(carry.impactProxy.value, 10);
+  approx(landing.impactProxy.value, 8);
+  assert.equal(result.ranking.comparisons[0].source, "YARD_EXCESS_PROXY");
+  assert.ok(result.priorities.every(item => item.impactProxy.unit === "yd"));
+
+  const differentCoverage = fromCsv(csv(auditShots.map((row, i) => ({ ...row, offline: i ? row.offline : "" }))), {});
+  out(differentCoverage, []);
+  assert.equal(differentCoverage.ranking.unresolved, "UNRESOLVED_COMPARISON");
+  const boundary = fromCsv(csv(auditShots.map(row => ({ ...row, carry: 64.073, offline: 3.20365 }))), {});
+  assert.ok(boundary.detections.find(row => row.domain === "landingAccuracy").materiality.ratios.every(row => row.ratio === 1));
+  assert.equal(boundary.detections.find(row => row.domain === "landingAccuracy").materiality.level, "L0");
+});
+
+test("B45 uses each valid denominator, honors exact percent boundaries and preserves upstream coverage", () => {
+  for (const [affected, count, expected] of [[0, 20, "NONE"], [1, 3, "ISOLATED"], [2, 10, "OCCASIONAL"],
+    [3, 10, "OCCASIONAL"], [3, 9, "RECURRING"], [7, 10, "RECURRING"], [7, 9, "PERSISTENT"], [14, 20, "RECURRING"],
+    [15, 20, "PERSISTENT"]]) {
+    const result = evaluateMateriality(rows([...repeated(3, affected), ...repeated(0, count - affected)]));
+    assert.ok(result.bands.every(band => band === expected), [affected, count, expected].join(","));
+  }
+  const nine = fromCsv(csv(auditShots.map((row, i) => ({ ...row, carry: i ? row.carry : "" }))), {});
+  const carry = nine.detections.find(row => row.domain === "carryConsistency");
+  assert.equal(carry.materiality.evaluable, 9);
+  assert.equal(carry.assessment.status, "FAIL");
+  const sparse = fromCsv(csv(auditShots.map((row, i) => ({ ...row, carry: i < 4 ? row.carry : "", offline: "" }))), {});
+  assert.equal(sparse.status, "INSUFFICIENT_EVIDENCE");
+  assert.ok(sparse.unresolvedAssessments.some(row => row.id === "7 Iron:carry"));
+  const satisfactory = fromCsv(csv(auditShots.map(row => ({ ...row, carry: 200, offline: 0 }))), {});
+  assert.equal(satisfactory.status, "SATISFACTORY");
+});
+
+test("B46 derives aligned Landing and route evidence from the same shots before ranking", () => {
+  const rows = auditShots.map((row, i) => ({ ...row, carry: 200, offline: i < 5 ? -25 : 0,
+    launch_direction: i < 5 ? 2 : -2, spin_axis: i < 5 ? -4 : 4 }));
+  const result = fromCsv(csv(rows), {});
+  const group = result.priorities[0];
+  assert.equal(group.memberIds.join(","), "7 Iron:landing,7 Iron:repeatability");
+  assert.equal(group.shotIds.length, 10);
+  assert.equal(group.materiality.level, "L3");
+  assert.equal(group.materiality.excess, null);
+  assert.equal(group.impactProxy.metric, "landing");
+  assert.equal(group.members[1].materiality.level, null);
+  assert.ok(result.unresolvedAssessments.some(item => item.id === "7 Iron:repeatability"));
+});
+
+test("B48 exposes tied choices and remaining slots, and distinguishes deduplicated broader benefit", () => {
+  const c = problem("C");
+  const tied = (a, b) => compare(a, b, 0, { intention: 0, excessComparable: true });
+  const decision = decide({ problems: [a, b, c], comparisons: [compare("A", "B", 1), compare("A", "C", 1), tied("B", "C")] });
+  out(decision, ["A"]);
+  assert.equal(decision.remainingSelectionSlots, 1);
+  assert.equal(Array.from(decision.tiedCandidates, item => item.id).join(","), "B,C");
+  const broader = decide({ problems: [{ ...a, benefits: ["linked", "second", "linked"] }, { ...b, benefits: ["linked"] }],
+    comparisons: [tied("A", "B")] });
+  out(broader, ["A", "B"]);
+  assert.equal(broader.ranking.comparisons[0].criterion, "BROADER_SUPPORTED_BENEFIT");
+  const duplicateEvidence = decide({ problems: [{ ...a, benefits: ["linked", "linked"] }, { ...b, benefits: ["linked"] }],
+    comparisons: [tied("A", "B")] });
+  assert.ok(duplicateEvidence.priorities.every(item => item.rank === null));
+});
+
+test("B49 preserves categorical mismatch, formal findings and independently observed magnitudes", () => {
+  const draw = fromCsv(csv(auditShots.map((row, i) => ({ ...row, carry: 150, offline: 0, spin_axis: i < 6 ? -3 : 0 }))), { shape: "Draw" });
+  const shape = draw.unresolvedAssessments.find(item => item.domain === "shotIntentionMismatch");
+  assert.equal(shape.assessment.matched, 6);
+  assert.equal(shape.assessment.status, "mismatch");
+  assert.equal(shape.materiality.status, "UNRESOLVED_REFERENCE");
+  assert.equal(shape.deviations.length, 4);
+  out(draw, []);
+  const height = fromCsv(csv(auditShots.map(row => ({ ...row, carry: 150, offline: 0, height_ft: 74.9 }))), { height: "mid" });
+  assert.ok(height.formalFindings.some(finding => finding.type === P && finding.dimension === "height"));
+  const heightIssue = height.unresolvedAssessments.find(item => item.domain === "trajectoryHeight");
+  approx(heightIssue.deviations[0].adverseDeviation, 0.1);
+  assert.equal(heightIssue.materiality.level, null);
+  out(height, []);
+});
+
+test("B47 derives two unranked impact factors from real Phase 3B associations without an invented intervention", () => {
+  // Keep the existing paired delivery changes, with two severe Carry misses
+  // under the official mean-band ratio instead of only one.
+  const result = fromCsv(csv(driverContact(true).rows.map((row, i) => i === 9 ? { ...row, carry: 215 } : row)), { level: "low" });
+  const carry = result.priorities.find(item => item.domain === "carryConsistency");
+  assert.deepEqual(Array.from(carry.focus.impactFactors, item => item.id).sort(), ["centeredness", "clubSpeed"]);
+  assert.ok(carry.focus.impactFactors.every(item => item.rank === null && item.label === "CONTRIBUTING_FACTOR"));
+  assert.equal(carry.focus.unrankedFactors.length, 2);
+  assert.equal(result.interventionReferences.length, 0);
+  const height = fromCsv(csv(ironLow("E3")), { height: "mid" });
+  assert.ok(height.technicalAssessments["7 Iron:height"].geometry.some(clue => clue.field === "low_point"));
+});
+
+test("B47 uses the observed matched peer for a bounded counterfactual and preserves the unresolved Height goal", () => {
+  const rows = ironLow("E3").map((row, i) => ({
+    ...row, ...arcGeometry(-3.4, 0.1), carry: 158 + i * 0.4, dynamic_loft_deg: i < 8 ? 16 : 24.8,
+    launch_angle_deg: i < 8 ? 12 : 18.7, height_ft: i < 8 ? 58 + i % 3 : 89 + i % 2,
+  }));
+  const result = fromCsv(csv(rows), { height: "mid" });
+  const reference = result.interventionReferences[0];
+  assert.equal(reference.change.field, "dynamicLoft");
+  assert.equal(reference.change.to, 24.8);
+  assert.ok(["9", "10"].includes(reference.referenceId.split("|")[0]));
+  const model = result.evidence.counterfactual.scenarios.find(item => item.id === reference.id);
+  const outputs = model.variants[0].shots[0].branches[0].hypothetical.solutions[0].values;
+  assert.ok(Number.isFinite(outputs.spinLoft));
+  assert.equal(outputs.apex, undefined);
+  assert.equal(outputs.carry, undefined);
+  assert.ok(result.unresolvedAssessments.some(item => item.domain === "trajectoryHeight"));
 });

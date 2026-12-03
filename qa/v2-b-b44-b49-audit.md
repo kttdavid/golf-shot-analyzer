@@ -1,5 +1,7 @@
 # V2-B audit of B44–B49
 
+This is the pre-approval audit. Its examples describe the original PR #22 behavior. The later owner decisions and current behavior are recorded in the [updated specification](V2-B-Priority-Decision-Specification-v0.2.md) and [API](priority-decision.md).
+
 This audit applies the supplied [Specification v0.2](V2-B-Priority-Decision-Specification-v0.2.md) and [Acceptance Cases v0.2](V2-B-Acceptance-Cases-v0.2.md) to the Phase 1–3B and V2-A code on baseline `192fbb869d9458da67d2f1edd108dd9fd483236c` and the standalone V2-B API in PR #22. Formula candidates below reuse existing references. They are listed for owner confirmation before a raw-data adapter uses them. Current assessment verdicts, V1 observation bands, and V2-B materiality each answer different questions.
 
 ## B44 — Raw shots, applicable references and cross-domain impact
