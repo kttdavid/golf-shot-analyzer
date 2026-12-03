@@ -712,7 +712,7 @@
     if (radiusDomain == null) radiusDomain = references?.radius ?? [0, Infinity];
     const interval = held === 'swingRadius' ? radiusDomain
       : scaledInterval(radiusDomain, coefficient);
-    return { ...row, status: 'FEASIBLE', interval, radiusDomain, coefficient, referenceRadiusApplied };
+    return { ...row, status: 'FEASIBLE', projection, interval, radiusDomain, coefficient, referenceRadiusApplied };
   }
 
   function circularGroup(rows, held, requested, fixed, useReferences) {
@@ -730,8 +730,9 @@
     const endpointIncluded = value => Number.isFinite(value) && (value !== 0 || zeroAllowed);
     const projections = prepared.map(row => {
       const { coefficient } = row;
-      return { shotId: row.shot.id, dependencies: row.dependencies, lowPointPerInchOfRadius: coefficient,
-        conditionalAttackAngle: row.conditionalAttackAngle ?? null,
+      // The circular bounds use this same tangent. Keep its identified angles
+      // attached so a downstream scenario cannot replace them with assumptions.
+      return { ...row.projection, dependencies: row.dependencies, lowPointPerInchOfRadius: coefficient,
         referenceRadiusApplied: row.referenceRadiusApplied,
         swingRadius: serializable(held === 'swingRadius' ? interval : coefficient === 0 ? row.radiusDomain
           : scaledInterval(interval, 1 / coefficient)),

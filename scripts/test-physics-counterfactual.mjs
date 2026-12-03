@@ -210,6 +210,63 @@ test("Joint conditional ranges stay exact at the input and share each sampled pl
   assert.deepEqual(result, run([secondShot, firstShot], { ...trial, shotIds: ["a", "b"] }, [geometry]));
 });
 
+function circularTrial(hold, fixed, shots, assume) {
+  const shotIds = ["a", "b"];
+  const constraint = { id: "circular", shotIds, hold, fixed, value: hold === "swingRadius" ? 40 : 20,
+    useClubReferences: false };
+  const scenario = spec("swingGeometry", "swingDirection", { by: 2 }, {
+    shotIds, anchor: "attackAngle", geometryConstraintId: constraint.id, assume,
+  });
+  return run(shots, scenario, [constraint]).scenarios[0];
+}
+
+const circularShots = [-30, -45].map((phase, index) => {
+  const down = Math.sin(phase * rad);
+  return shot(index ? "b" : "a", {
+    attackAngle: reading(Math.asin(Math.sin(60 * rad) * down) / rad),
+    clubPath: reading(Math.atan2(-Math.cos(60 * rad) * down, Math.cos(phase * rad)) / rad),
+  });
+});
+
+test("A shared radius propagates a fixed Swing Plane and solved Swing Direction", () => {
+  const scenario = circularTrial("swingRadius", { swingPlane: 60 }, circularShots);
+  assert.equal(scenario.status, "OK");
+  for (const [index, result] of scenario.variants[0].shots.entries()) {
+    const branch = result.branches[0];
+    assert.equal(branch.baseline.inputs.swingPlane.provenance, "conditional_geometry");
+    approx(branch.baseline.inputs.swingPlane.value, 60);
+    approx(branch.baseline.inputs.swingDirection.value, 0);
+    approx(branch.baseline.inputs.swingRadius.value, 40);
+    approx(branch.comparisons[0].metrics.lowPointDistance.baseline, index ? 40 * Math.SQRT1_2 : 20);
+    approx(branch.comparisons[0].metrics.clubPath.change, 2);
+  }
+});
+
+test("A shared low point propagates a uniquely identified Swing Plane and the fixed direction", () => {
+  const scenario = circularTrial("lowPointDistance", { swingDirection: 0 }, circularShots);
+  assert.equal(scenario.status, "OK");
+  for (const [index, result] of scenario.variants[0].shots.entries()) {
+    const branch = result.branches[0];
+    approx(branch.baseline.inputs.swingPlane.value, 60);
+    approx(branch.baseline.inputs.swingDirection.value, 0);
+    approx(branch.baseline.inputs.swingRadius.value, index ? 20 / Math.SQRT1_2 : 40);
+    approx(branch.comparisons[0].metrics.lowPointDistance.baseline, 20);
+  }
+});
+
+test("Circular constraints reject baseline assumptions that contradict fixed or solved angles", () => {
+  for (const [hold, fixed] of [["swingRadius", { swingPlane: 60 }], ["lowPointDistance", { swingDirection: 0 }]]) {
+    for (const [field, value] of [["swingPlane", 62], ["swingDirection", 1]]) {
+      const scenario = circularTrial(hold, fixed, circularShots, { [field]: value });
+      assert.equal(scenario.status, "CONFLICTING_ASSUMPTION");
+      for (const result of scenario.variants[0].shots) {
+        assert.equal(result.field, field);
+        assert.equal(result.branches.length, 0);
+      }
+    }
+  }
+});
+
 test("Declared baseline range exposes sampled variants and cannot overwrite a valid reading", () => {
   const incomplete = shot("a", { ...delivery, dynamicLoft: null });
   const trial = spec("dPlane", "dynamicLoft", { to: 30 }, { baselineRange: { field: "dynamicLoft", interval: [10, 20] } });
