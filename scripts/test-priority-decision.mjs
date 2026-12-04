@@ -310,8 +310,8 @@ test("B46 derives aligned Landing and route evidence from the same shots before 
   assert.equal(group.materiality.level, "L3");
   assert.equal(group.materiality.excess, null);
   assert.equal(group.impactProxy.metric, "landing");
-  assert.equal(group.members.find(member => member.domain === "curveConsistency").materiality.level, null);
-  assert.ok(result.unresolvedAssessments.some(item => item.id === "7 Iron:curveConsistency"));
+  assert.equal(group.members.find(member => member.domain === "curveConsistency").materiality.level, "L3");
+  assert.ok(!result.unresolvedAssessments.some(item => item.id === "7 Iron:curveConsistency"));
 });
 
 test("B48 exposes tied choices and remaining slots, and distinguishes deduplicated broader benefit", () => {

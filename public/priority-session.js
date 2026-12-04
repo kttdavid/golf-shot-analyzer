@@ -70,6 +70,49 @@
   const curveDomain = 'curveConsistency';
   const landingSpreadDomain = 'landingDirectionConsistency';
 
+  function sessionMateriality(source, ratio, measuredSpread, allowedSpread, unit) {
+    if (!finite(ratio) || ratio < 0) return null;
+    const level = ratio <= 1 ? 'L0' : ratio <= 1.5 ? 'L1' : ratio <= 2 ? 'L2' : 'L3';
+    return { source, level, ratio, measuredSpread, allowedSpread, unit };
+  }
+
+  function curveMateriality(record) {
+    const { wings, reference, method } = record.evidence.comparison;
+    const magnitude = record.kind === 'CURVE_MAGNITUDE_INCONSISTENCY';
+    // Keep each median as the sum of its two middle values divided by two.
+    // Work in decimal integers so a boundary such as 1.5 is inclusive.
+    const centers = wings.flatMap(wing => {
+      const values = wing.map(row => magnitude ? Math.abs(row.value) : row.value).sort((a, b) => a - b);
+      return [values[Math.floor((values.length - 1) / 2)], values[Math.floor(values.length / 2)]];
+    });
+    const [a, b, c, d, carry] = decimalIntegers([...centers, reference]);
+    const difference = a + b - c - d;
+    const separation = difference < 0n ? -difference : difference;
+    const [fraction, one] = decimalIntegers([window.Phase3A.V1.bendFraction, 1]);
+    const ratio = Number(one * separation) / Number(2n * fraction * carry);
+    const allowed = window.Phase3A.V1.bendFraction * reference;
+    return sessionMateriality(method, ratio, ratio * allowed, allowed, 'yd');
+  }
+
+  function energyRatios(assessment) {
+    const [floor, allowance, one] = decimalIntegers([assessment.reference[0], 0.05, 1]);
+    return assessment.samples.map(({ id, clubSpeed, ballSpeed }) => {
+      const [club, ball] = decimalIntegers([clubSpeed, ballSpeed]);
+      const shortfall = floor * club - one * ball;
+      const band = allowance * club;
+      return { shotId: id, ratio: Number(band + (shortfall > 0n ? shortfall : 0n)) / Number(band) };
+    });
+  }
+
+  function flightRatios(assessment) {
+    const [fraction, one] = decimalIntegers([0.05, 1]);
+    return assessment.referenceComparisons.map(({ shotId, referenceCarryYd, actualCarryYd }) => {
+      const [reference, actual] = decimalIntegers([referenceCarryYd, actualCarryYd]);
+      const shortfall = reference > actual ? reference - actual : 0n;
+      return { shotId, ratio: Number(one * shortfall) / Number(fraction * reference) };
+    });
+  }
+
   function routeComparisons(problem) {
     return (problem.findings ?? []).map(item => item.evidence?.comparison).filter(item => item?.wings?.length === 2);
   }
@@ -226,7 +269,7 @@
     return { problems, assessmentCoverage, alignments: [] };
   }
 
-  function appendDetectedProblems(input, clubs, detected, measured) {
+  function appendDetectedProblems(input, clubs, detected, measured, settings) {
     const comparableRoutes = [];
     for (const { club, problems } of detected) {
       const { rows } = clubs.find(item => item.club === club);
@@ -242,15 +285,41 @@
         if (!records.length) continue;
         const id = club + ':' + key;
         const { type, assessment } = records[0];
-        const ratios = field ? meanBandSeries(rows, measured, field, assessment) : null;
+        const ratios = field ? meanBandSeries(rows, measured, field, assessment)
+          : key === 'energyTransfer' ? energyRatios(assessment) : key === 'distanceEfficiency' ? flightRatios(assessment) : null;
         const deviations = ratios?.filter(entry => entry.ratio > 1) ?? [];
         const shotIds = sorted([...records.flatMap(item => item.shotIds), ...deviations.map(entry => entry.shotId)]);
+        let assessmentMateriality;
+        let impactEstablished = deviations.length > 0;
+        if (key === 'distanceEfficiency') impactEstablished = assessment.status === 'REPEATED_COMPARABLE_CARRY_SHORTFALL';
+        if (domain === curveDomain) {
+          for (const record of records) {
+            const result = curveMateriality(record);
+            record.evidence.materiality = result;
+            if (result && (!assessmentMateriality || result.ratio > assessmentMateriality.ratio
+              || result.ratio === assessmentMateriality.ratio && result.source === 'DIRECT_CURVE')) {
+              assessmentMateriality = result;
+            }
+          }
+          // Tracked movement measures curve directly. A proxy-only problem
+          // can be selected with its aligned, measured landing consequence.
+          impactEstablished = assessmentMateriality?.source === 'DIRECT_CURVE';
+        } else if (domain === 'apexConsistency') {
+          assessmentMateriality = sessionMateriality('APEX_TOTAL_RANGE', records[0].evidence.rangeRatio,
+            assessment.observedRange, assessment.tolerance, 'ft');
+          const confirmed = window.ShotModel.evaluateConsistency(rows.map(row =>
+            measured.get(row.id)?.readings.apex?.value), {
+            method: 'TOTAL_RANGE', minimum: assessment.minimum, tolerance: assessment.tolerance,
+          });
+          impactEstablished = confirmed.status === 'FAIL' && confirmed.observedRange === assessment.observedRange;
+        }
         const comparison = records.map(item => item.evidence.comparison).find(item => finite(item?.launchGap) && finite(item.spinGap));
         const observation = comparison ? { id, club, dimension, shotIds,
           details: { evidence: comparison, eligible: shotIds.length } } : undefined;
         input.problems.push({ id, club, domain, type, formalTypes: sorted(records.map(item => item.type).filter(Boolean)),
           established: true, shotIds, assessment, observation, findings: records, intentionRelevant: false,
-          ratios, minimum: assessment.minimum, impactEstablished: deviations.length > 0 });
+          ratios, assessmentMateriality, minimum: key === 'energyTransfer' ? settings.minimum ?? window.ShotModel.CONSISTENCY_RULES.minimum
+            : assessment.minimum, impactEstablished });
         if (observation) comparableRoutes.push(observation);
       }
       alignProblems(input.problems.filter(item => item.club === club), new Map(rows.map(row => [row.id, row])), input.alignments);
@@ -279,7 +348,7 @@
     const detected = clubs.map((club, i) => window.Phase3A.detectProblems(club,
       decision.clubs.find(item => item.club === club.club), ballFlight[i], observed, settings));
     const input = assessmentInputs(clubs, decision, settings, detected);
-    const comparableRoutes = appendDetectedProblems(input, clubs, detected, observed);
+    const comparableRoutes = appendDetectedProblems(input, clubs, detected, observed, settings);
     const links = benefitContexts.length && new Set(input.problems.map(problem => problem.domain)).size > 1
       ? window.PriorityBenefits.evaluate({ ...decision,
         priorities: [...decision.observations.filter(item => item.eligibleForPriority && input.problems.some(problem => problem.id === item.id)),

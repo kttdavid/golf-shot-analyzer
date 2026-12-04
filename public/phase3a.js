@@ -408,26 +408,30 @@
       if (!bySpeed.has(row.ballSpeed)) bySpeed.set(row.ballSpeed, []);
       bySpeed.get(row.ballSpeed).push(row);
     }
-    const comparisons = [];
+    const comparisons = [], referenceComparisons = [];
     for (const group of bySpeed.values()) {
       const peers = [...group].sort((a, b) => b.carry - a.carry || compareText(a.id, b.id)).slice(0, V1.minimumGroup);
       if (peers.length < V1.minimumGroup) continue;
       for (const row of group) {
-        if (peers.every(peer => peer.carry > row.carry && grade(peer.carry, row.carry, V1.carry, peer.carry)
-          && (peer.launch !== row.launch || peer.spin !== row.spin))) {
-          const referenceCarryYd = peers.at(-1).carry;
-          comparisons.push({ shotId: row.id, referenceShotIds: ids(peers), equalRecordedBallSpeed: row.ballSpeed,
-            referenceCarryYd, carryShortfallYd: referenceCarryYd - row.carry });
-        }
+        if (!peers.every(peer => peer.id !== row.id && (peer.launch !== row.launch || peer.spin !== row.spin))) continue;
+        const referenceCarryYd = peers.at(-1).carry;
+        const evidence = { shotId: row.id, referenceShotIds: ids(peers), equalRecordedBallSpeed: row.ballSpeed,
+          referenceCarryYd, actualCarryYd: row.carry, carryShortfallYd: Math.max(0, referenceCarryYd - row.carry) };
+        referenceComparisons.push(evidence);
+        if (peers.every(peer => peer.carry > row.carry && grade(peer.carry, row.carry, V1.carry, peer.carry))) comparisons.push(evidence);
       }
     }
     const flightCovered = sufficient(complete.length, rows.length, minimum);
     const flightEstablished = flightCovered && comparisons.length >= V1.minimumGroup;
+    const shortfallShotIds = referenceComparisons.filter(({ referenceCarryYd, actualCarryYd }) =>
+      !nonnegativeDecimalSum([[actualCarryYd], [-referenceCarryYd], [0.05, referenceCarryYd]])).map(item => item.shotId);
     return {
-      energyTransfer: { reference, status: energyEstablished ? 'BELOW_REFERENCE_PATTERN' : energyCovered ? 'DESCRIPTIVE' : 'INSUFFICIENT_DATA',
+      energyTransfer: { reference, status: !energyCovered ? 'INSUFFICIENT_DATA'
+        : energyEstablished ? 'BELOW_REFERENCE_PATTERN' : below.length ? 'BELOW_REFERENCE' : 'DESCRIPTIVE',
         eligible: energy.length, samples: energy, shotIds: ids(below) },
-      ballFlight: { status: flightEstablished ? 'REPEATED_COMPARABLE_CARRY_SHORTFALL' : flightCovered ? 'DESCRIPTIVE' : 'INSUFFICIENT_DATA',
-        eligible: complete.length, samples, comparisons },
+      ballFlight: { status: !flightCovered ? 'INSUFFICIENT_DATA' : flightEstablished ? 'REPEATED_COMPARABLE_CARRY_SHORTFALL'
+        : shortfallShotIds.length ? 'COMPARABLE_CARRY_SHORTFALL' : 'DESCRIPTIVE',
+        eligible: complete.length, samples, comparisons, referenceComparisons, shortfallShotIds },
     };
   }
 
@@ -509,13 +513,14 @@
       shotIdsFor('carry', consistency.carry), consistency.carry);
     const efficiency = input.clubCategory === 'drv' && config.driverSmashReference
       ? driverEfficiency(rows, measured, config.driverSmashReference, config.minimum) : null;
-    if (efficiency?.energyTransfer.status === 'BELOW_REFERENCE_PATTERN') {
-      add('distance', 'DRIVER_ENERGY_TRANSFER', 'distanceEfficiency', 'PATTERN_PROBLEM',
+    if (['BELOW_REFERENCE_PATTERN', 'BELOW_REFERENCE'].includes(efficiency?.energyTransfer.status)) {
+      add('distance', 'DRIVER_ENERGY_TRANSFER', 'distanceEfficiency',
+        efficiency.energyTransfer.status === 'BELOW_REFERENCE_PATTERN' ? 'PATTERN_PROBLEM' : null,
         efficiency.energyTransfer.shotIds, efficiency.energyTransfer);
     }
-    if (efficiency?.ballFlight.status === 'REPEATED_COMPARABLE_CARRY_SHORTFALL') {
+    if (['REPEATED_COMPARABLE_CARRY_SHORTFALL', 'COMPARABLE_CARRY_SHORTFALL'].includes(efficiency?.ballFlight.status)) {
       add('distance', 'DRIVER_BALL_FLIGHT_EFFICIENCY', 'distanceEfficiency', null,
-        efficiency.ballFlight.comparisons.map(item => item.shotId), efficiency.ballFlight);
+        efficiency.ballFlight.shortfallShotIds, efficiency.ballFlight);
     }
     return { club, problems, landingEvidence, driverEfficiency: efficiency };
   }

@@ -20,18 +20,32 @@
     CURVE_MAGNITUDE_INCONSISTENCY: pair('The amount of curve varied materially.', '球路彎曲幅度有明顯變化。'),
     APEX_TOO_LOW: pair('Shots flew below the applicable apex reference.', '擊球最高點低於適用的參考範圍。'),
     APEX_TOO_HIGH: pair('Shots flew above the applicable apex reference.', '擊球最高點高於適用的參考範圍。'),
-    DRIVER_ENERGY_TRANSFER: pair('Driver smash factor was repeatedly below the reference.',
-      '一號木的擊球效率多次低於參考範圍。'),
-    DRIVER_BALL_FLIGHT_EFFICIENCY: pair('Several driver shots carried shorter than shots at the same recorded ball speed.',
-      '與相同記錄球速的球相比，有數球的一號木飛行距離較短。'),
+    DRIVER_ENERGY_TRANSFER: pair('Driver smash factor fell below the reference.',
+      '一號木的擊球效率低於參考範圍。'),
+    DRIVER_BALL_FLIGHT_EFFICIENCY: pair('Driver carry fell short of measured shots at the same ball speed.',
+      '與相同記錄球速的球相比，一號木飛行距離較短。'),
   };
   function outcomeEvidence(problem) {
-    const { counts, evaluable } = problem.materiality;
+    const { counts, evaluable, measuredSpread, allowedSpread, unit, source } = problem.materiality;
+    if (Number.isFinite(measuredSpread) && Number.isFinite(allowedSpread)) {
+      const labels = {
+        APEX_TOTAL_RANGE: pair('Apex range', '最高點範圍'),
+        DIRECT_CURVE: pair('Tracked curve separation', '實測彎曲差距'),
+        BEND_PROXY: pair('Estimated bend separation', '估算彎曲差距'),
+      };
+      const label = labels[source];
+      const actual = pairValues(unit === 'ft' ? 'apex' : 'carry', measuredSpread);
+      const limit = pairValues(unit === 'ft' ? 'apex' : 'carry', allowedSpread);
+      return pair(label.en + ' ' + actual.en + ' against a ' + limit.en + ' comparison limit.',
+        label.zh + '為 ' + actual.zh + '，比較上限為 ' + limit.zh + '。');
+    }
     if (!counts) return pair(problem.materiality.level ?? 'Materiality unresolved', problem.materiality.level ?? '偏差程度尚未確定');
     const label = {
       carryConsistency: pair('carry tolerance', '飛行距離容許值'),
       startLineConsistency: pair('start line tolerance', '起飛方向容許值'),
       landingDirectionConsistency: pair('landing direction tolerance', '落點方向容許值'),
+      distanceEfficiency: problem.id.endsWith(':energyTransfer') ? pair('smash-factor shortfall threshold', '擊球效率短差門檻')
+        : pair('carry shortfall tolerance against measured peers', '相對於實測對照球的飛行距離短差容許值'),
     }[problem.domain] ?? pair('landing corridor', '落點範圍');
     return pair(counts[0] + ' of ' + evaluable + ' evaluated shots exceeded the ' + label.en + '.',
       evaluable + ' 球中有 ' + counts[0] + ' 球超過' + label.zh + '。');
@@ -198,7 +212,7 @@
         ...observations.map(item => ({ kind: 'unusual', copy: fieldEvidence(item, hand) })),
         ...decision.monitoring.filter(item => item.club === club.club && !shown.has(item.id)
           && dimension.includes(item.observation?.dimension ?? dimensions[item.domain])).map(item => ({
-          kind: 'monitor', copy: item.observation ? fieldEvidence(item.observation, hand) : outcomeEvidence(item),
+          kind: 'monitor', copy: item.observation && !item.materiality.source ? fieldEvidence(item.observation, hand) : outcomeEvidence(item),
         })),
       ];
     };

@@ -66,7 +66,7 @@ const toCsv = shots => {
 };
 const session = (count = 10, club = "7 Iron") => Array.from({ length: count }, (_, index) => ({
   shot: index + 1, club, carry: index < 5 ? 180 : 220, offline: index < 5 ? 25 : 0,
-  launch_direction_deg: 0, spin_axis: 0, height_ft: 82, club_speed_mph: 80, ball_speed_mph: 115 + index / 10,
+  launch_direction_deg: 0, spin_axis: 0, height_ft: 82, club_speed_mph: 80, ball_speed_mph: (club === "Driver" ? 118 : 115) + index / 10,
 }));
 const satisfactory = (count, club) => session(count, club).map(row => ({ ...row, carry: 200, offline: 0 }));
 
@@ -122,7 +122,7 @@ test("application CSV entry uses official checks, V2-B ranking and V2-A measurem
 
 test("real upload and Analyze button render the unified report in the existing sections", async () => {
   const { context, document } = browser({ club: "Driver" });
-  context.testFile = { name: "test.csv", type: "text/csv", text: async () => toCsv(session()) };
+  context.testFile = { name: "test.csv", type: "text/csv", text: async () => toCsv(session(10, "Driver")) };
   await vm.runInContext(`(async () => {
     $('file').onchange({ target: { files: [testFile] } });
     await uploadQueue;
@@ -163,9 +163,11 @@ test("missing data remains missing and does not suppress a material carry priori
 });
 
 test("removing technical diagnosis leaves a selected outcome with the same measured priority", () => {
-  const app = browser({ level: "low" });
+  const app = browser();
   for (const slower of [false, true]) {
-    const rows = driverContact(slower).rows.map((row, i) => i === 9 ? { ...row, carry: 215 } : row);
+    const rows = driverContact(slower).rows.map((row, i) => ({
+      ...row, carry: i === 9 ? 215 : row.carry, ball_speed_mph: row.club_speed_mph * 1.48,
+    }));
     const model = app.analyze(toCsv(rows));
     const priority = model.priorities.find(item => item.id === "Driver:carry");
     assert.ok(priority);
@@ -390,8 +392,10 @@ test("landing overview and recap distinguish session accuracy from the per-shot 
 });
 
 test("technical and next-session sections retain the selected outcome and bilingual evidence", () => {
-  const { context, document, analyze } = browser({ level: "low" });
-  const rows = driverContact(true).rows.map((row, index) => index === 9 ? { ...row, carry: 215 } : row);
+  const { context, document, analyze } = browser();
+  const rows = driverContact(true).rows.map((row, index) => ({
+    ...row, carry: index === 9 ? 215 : row.carry, ball_speed_mph: row.club_speed_mph * 1.48,
+  }));
   analyze(toCsv(rows));
   vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
   const sections = ["weak", "bridge", "recap"].map(id => document.getElementById(id).innerHTML);
@@ -670,8 +674,9 @@ test("height spread is detected with stable Carry and no height intention", () =
   assert.equal(apex.evidence.rangeRatio, 20 / 18);
   const priorityInput = report.audit.decision.detections.find(problem => problem.domain === "apexConsistency");
   assert.equal(priorityInput.materiality.ratios, undefined);
-  assert.equal(priorityInput.materiality.status, "UNRESOLVED_REFERENCE");
-  assert.equal(report.audit.decision.detections.find(problem => problem.domain === "apexConsistency").status, "UNRESOLVED_MATERIALITY");
+  assert.equal(priorityInput.materiality.status, "EXISTING_ASSESSMENT");
+  assert.equal(priorityInput.materiality.level, "L1");
+  assert.equal(priorityInput.status, "MONITORING");
   const referenceOnly = browser().analyze(toCsv(base.map(row => ({ ...row, height_ft: 59 }))));
   assert.equal(referenceOnly.performanceProblems.find(problem => problem.kind === "APEX_TOO_LOW").evidence.referenceOnly, true);
   assert.ok(referenceOnly.performanceProblems.every(problem => problem.category === "height"));
@@ -690,8 +695,9 @@ test("driver energy uses paired speeds and the inclusive Smash Factor band", () 
   assert.equal(low.audit.decision.detected[0].driverEfficiency.energyTransfer.status, "BELOW_REFERENCE_PATTERN");
   const energy = low.performanceProblems.find(problem => problem.kind === "DRIVER_ENERGY_TRANSFER");
   assert.ok(Math.abs(energy.assessment.samples[0].ballSpeedShortfallMph - 0.8) < 1e-10);
-  assert.equal(low.audit.decision.detections.find(item => item.id === "Driver:energyTransfer").status, "UNRESOLVED_MATERIALITY");
-  for (const balls of [() => 116, () => 120, i => i < 7 ? 115.2 : 116]) {
+  assert.equal(low.audit.decision.detections.find(item => item.id === "Driver:energyTransfer").materiality.level, "L2");
+  assert.deepEqual(low.priorities.map(item => item.id), ["Driver:energyTransfer"]);
+  for (const balls of [() => 116, () => 120]) {
     const report = read("Driver", balls);
     assert.ok(!report.performanceProblems.some(problem => problem.kind === "DRIVER_ENERGY_TRANSFER"));
   }
@@ -787,4 +793,103 @@ test("one selected Directional Priority retains the shared Start Line, Curve, La
   const routeGroups = record => record.evidence.comparison.wings.map(wing => wing.map(row => row.id).sort()).sort();
   assert.deepEqual(routeGroups(byKind.START_LINE_INCONSISTENCY), routeGroups(byKind.CURVE_MAGNITUDE_INCONSISTENCY));
   assert.equal(byKind.SHOT_SHAPE_INTENTION_MISMATCH.evidence.intention, "Straight");
+});
+
+test("Apex uses one Total Range ratio and inclusive materiality edges with stable Carry", () => {
+  const base = satisfactory(10, "7 Iron");
+  for (const [range, level] of [[18, "L0"], [18.01, "L1"], [27, "L1"], [27.01, "L2"], [36, "L2"], [36.01, "L3"]]) {
+    // The longest and shortest shots alone define the range. No shots are
+    // counted as repeats of the range breach.
+    const report = browser().analyze(toCsv(base.map((row, i) => ({ ...row, height_ft: i === 9 ? 68 + range : 68 }))));
+    assert.equal(report.audit.ballFlight[0].heightAndDistance.carryDistance.status, "PASS");
+    const apex = report.audit.decision.detections.find(item => item.domain === "apexConsistency");
+    if (level === "L0") {
+      assert.equal(report.audit.ballFlight[0].heightAndDistance.apex.status, "PASS");
+      assert.equal(apex, undefined);
+      continue;
+    }
+    assert.equal(apex.assessment.method, "TOTAL_RANGE");
+    assert.equal(apex.materiality.level, level);
+    assert.equal(apex.materiality.counts, undefined);
+    assert.equal(apex.materiality.ratios, undefined);
+    assert.equal(report.priorities.some(item => item.id === apex.id), ["L2", "L3"].includes(level));
+  }
+});
+
+test("Curve session materiality uses signed direction and absolute magnitude separately", () => {
+  const base = satisfactory(10, "7 Iron");
+  const read = (a, b) => browser().analyze(toCsv(base.map((row, i) => ({
+    ...row, curve_yd: i < 5 ? a : b, curve_source: "measured", curve_reference: "initial_launch_line",
+  }))));
+  for (const [gap, level] of [[10, "L0"], [15, "L1"], [15.01, "L2"], [20, "L2"], [20.01, "L3"]]) {
+    const report = read(2, 2 + gap);
+    const curve = report.audit.decision.detections.find(item => item.domain === "curveConsistency");
+    assert.equal(curve.materiality.level, level);
+    assert.equal(curve.materiality.counts, undefined);
+    assert.equal(report.priorities.some(item => item.id === curve.id), ["L2", "L3"].includes(level));
+  }
+  const both = read(-10, 29);
+  const aspects = Object.fromEntries(both.performanceProblems.filter(item => item.kind.startsWith("CURVE_"))
+    .map(item => [item.kind, item.evidence.materiality]));
+  assert.equal(aspects.CURVE_DIRECTION_INCONSISTENCY.ratio, 3.9);
+  assert.equal(aspects.CURVE_DIRECTION_INCONSISTENCY.level, "L3");
+  assert.equal(aspects.CURVE_MAGNITUDE_INCONSISTENCY.ratio, 1.9);
+  assert.equal(aspects.CURVE_MAGNITUDE_INCONSISTENCY.level, "L2");
+  assert.equal(both.priorities[0].constituentProblems.length, 2);
+  const equalMagnitude = read(-10, 10);
+  assert.ok(!equalMagnitude.performanceProblems.some(item => item.kind === "CURVE_MAGNITUDE_INCONSISTENCY"));
+});
+
+test("Driver Energy Transfer includes all valid paired readings in the V2-B frequency matrix", () => {
+  const speeds = [116, 116, 116, 116, 116, 114, 114, 112, 112, 111];
+  const report = browser().analyze(toCsv(satisfactory(10, "Driver").map((row, i) => ({
+    ...row, ball_speed_mph: speeds[i], spin_rate_rpm: 2300 + i,
+  }))));
+  const energy = report.audit.decision.detections.find(item => item.id === "Driver:energyTransfer");
+  assert.equal(energy.type, null, "half the shots do not establish a persistent pattern");
+  assert.deepEqual(energy.materiality.counts, [5, 3, 1]);
+  assert.equal(energy.materiality.evaluable, 10);
+  assert.deepEqual(energy.materiality.ratios.map(item => item.ratio).sort((a, b) => a - b),
+    [1, 1, 1, 1, 1, 1.5, 1.5, 2, 2, 2.25]);
+  assert.equal(energy.materiality.level, "L1");
+
+  const recurring = browser().analyze(toCsv(satisfactory(10, "Driver").map((row, i) => ({
+    ...row, ball_speed_mph: i < 5 ? 110 : 116, spin_rate_rpm: 2300 + i,
+  }))));
+  assert.equal(recurring.priorities[0].id, "Driver:energyTransfer");
+  assert.equal(recurring.priorities[0].level, "L3");
+});
+
+test("Driver Flight Efficiency counts valid references including within-band shots and excludes unmatched rows", () => {
+  const carries = [191, 190, 185, 180, 179, 200, 204, 199, 198, 198];
+  const rows = satisfactory(10, "Driver").map((row, i) => ({
+    ...row, carry: carries[i], club_speed_mph: 100,
+    ball_speed_mph: i === 9 ? 146 : 145,
+    launch_angle_deg: i < 5 ? 9 : 14, spin_rate_rpm: i < 5 ? 3400 : 2400 + i,
+  }));
+  // Shots 8 and 9 have the same recorded conditions as a reference shot.
+  for (const index of [7, 8]) rows[index].spin_rate_rpm = rows[5].spin_rate_rpm;
+  const report = browser().analyze(toCsv(rows));
+  const flight = report.audit.decision.detections.find(item => item.id === "Driver:distanceEfficiency");
+  assert.equal(flight.materiality.evaluable, 5);
+  assert.deepEqual(flight.materiality.counts, [3, 2, 1]);
+  assert.deepEqual(flight.materiality.ratios.map(item => item.ratio), [.9, 1, 1.5, 2, 2.1]);
+  assert.equal(flight.materiality.level, "L2");
+
+  const peerCarry = [198, 198.1, 198.2, 198.3, 198.4, 198.5, 198.6, 198.7, 210, 210];
+  const standalone = browser().analyze(toCsv(rows.map((row, i) => ({
+    ...row, ball_speed_mph: 145, carry: peerCarry[i], launch_angle_deg: i < 8 ? 10 : 15,
+  }))));
+  assert.equal(standalone.audit.ballFlight[0].heightAndDistance.carryDistance.status, "PASS");
+  assert.deepEqual(standalone.priorities.map(item => item.id), ["Driver:distanceEfficiency"]);
+  assert.equal(standalone.priorities[0].level, "L2");
+});
+
+test("new Driver materiality preserves unresolved cross-domain comparisons when impact is incomparable", () => {
+  const rows = driverContact(false).rows.map((row, i) => ({ ...row, carry: i === 9 ? 215 : row.carry }));
+  const report = browser({ level: "low" }).analyze(toCsv(rows));
+  assert.equal(report.audit.decision.detections.find(item => item.id === "Driver:energyTransfer").status, "ELIGIBLE");
+  assert.equal(report.audit.decision.detections.find(item => item.id === "Driver:carry").status, "ELIGIBLE");
+  assert.equal(report.rankingIssue, "UNRESOLVED_COMPARISON");
+  assert.deepEqual(report.priorities, []);
 });
