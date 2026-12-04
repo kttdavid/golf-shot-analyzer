@@ -85,7 +85,7 @@ test("B11–B15 select zero, one or two distinct eligible outcomes", () => {
   assert.equal(decide({ problems: [problem("A", isolated)] }).detections[0].status, "MONITORING");
   out(decide({ problems: [problem("A", isolated), b] }), ["B"]);
   out(decide({ problems: [a] }), ["A"]);
-  const c = problem("C", minor, { domain: "ballFlightRepeatability" });
+  const c = problem("C", minor, { domain: "curveConsistency" });
   out(decide({ problems: [a, b, c], comparisons: [compare("A", "B", 1), compare("B", "C", 1), compare("A", "C", 1)] }), ["A", "B"]);
 });
 
@@ -134,7 +134,7 @@ test("B22–B25 recognize explicit goals and protect Normal Shot from shape, hei
 });
 
 test("B26–B28 merge duplicate or aligned objectives and preserve unresolved alignment", () => {
-  const rightCurve = { ...a, description: "Right curve", domain: "ballFlightRepeatability" };
+  const rightCurve = { ...a, description: "Right curve", domain: "curveConsistency" };
   const rightLanding = { ...b, description: "Right landing" };
   const duplicate = decide({ problems: [rightCurve, rightLanding], alignments: [{ a: "A", b: "B", reason: "SAME_PROBLEM" }] });
   out(duplicate, [groupId]);
@@ -304,13 +304,13 @@ test("B46 derives aligned Landing and route evidence from the same shots before 
     launch_direction: i < 5 ? 2 : -2, spin_axis: i < 5 ? -4 : 4 }));
   const result = fromCsv(csv(rows), {});
   const group = result.priorities[0];
-  assert.equal(group.memberIds.join(","), "7 Iron:landing,7 Iron:repeatability");
+  assert.equal(group.memberIds.join(","), "7 Iron:curveConsistency,7 Iron:landing");
   assert.equal(group.shotIds.length, 10);
   assert.equal(group.materiality.level, "L3");
   assert.equal(group.materiality.excess, null);
   assert.equal(group.impactProxy.metric, "landing");
-  assert.equal(group.members[1].materiality.level, null);
-  assert.ok(result.unresolvedAssessments.some(item => item.id === "7 Iron:repeatability"));
+  assert.equal(group.members.find(member => member.domain === "curveConsistency").materiality.level, null);
+  assert.ok(result.unresolvedAssessments.some(item => item.id === "7 Iron:curveConsistency"));
 });
 
 test("B48 exposes tied choices and remaining slots, and distinguishes deduplicated broader benefit", () => {

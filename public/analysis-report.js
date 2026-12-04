@@ -4,13 +4,27 @@
   const titles = {
     carryConsistency: pair('Make carry distance more repeatable', '提高飛行距離的穩定度'),
     landingAccuracy: pair('Improve landing accuracy', '提高落點準確度'),
-    ballFlightRepeatability: pair('Improve ball-flight repeatability', '提高球路重現性'),
+    startLineConsistency: pair('Start line consistency', '起飛方向穩定度'),
+    curveConsistency: pair('Curve consistency', '彎曲穩定度'),
+    landingDirectionConsistency: pair('Landing direction consistency', '落點方向穩定度'),
+    apexConsistency: pair('Apex consistency', '最高點穩定度'),
     trajectoryHeight: pair('Match your intended flight height more often', '提高指定彈道高度的達成率'),
     shotIntentionMismatch: pair('Match your intended ball flight more often', '提高指定球路的達成率'),
     distanceEfficiency: pair('Improve distance efficiency', '提高距離效率'),
   };
-  const dimensions = { carryConsistency: 'carry', landingAccuracy: 'landing', ballFlightRepeatability: 'repeatability',
+  const dimensions = { carryConsistency: 'carry', landingAccuracy: 'landing', startLineConsistency: 'start',
+    curveConsistency: 'curve', landingDirectionConsistency: 'landing', apexConsistency: 'height',
     trajectoryHeight: 'height', shotIntentionMismatch: 'shape', distanceEfficiency: 'carry' };
+  const observationCopy = {
+    CURVE_DIRECTION_INCONSISTENCY: pair('The direction of the curve varied materially.', '球路彎曲方向有明顯變化。'),
+    CURVE_MAGNITUDE_INCONSISTENCY: pair('The amount of curve varied materially.', '球路彎曲幅度有明顯變化。'),
+    APEX_TOO_LOW: pair('Shots flew below the applicable apex reference.', '擊球最高點低於適用的參考範圍。'),
+    APEX_TOO_HIGH: pair('Shots flew above the applicable apex reference.', '擊球最高點高於適用的參考範圍。'),
+    DRIVER_ENERGY_TRANSFER: pair('Driver smash factor was repeatedly below the reference.',
+      '一號木的擊球效率多次低於參考範圍。'),
+    DRIVER_BALL_FLIGHT_EFFICIENCY: pair('Several driver shots carried shorter than shots at the same recorded ball speed.',
+      '與相同記錄球速的球相比，有數球的一號木飛行距離較短。'),
+  };
   function outcomeEvidence(problem) {
     const { counts, evaluable } = problem.materiality;
     if (!counts) return pair(problem.materiality.level ?? 'Materiality unresolved', problem.materiality.level ?? '偏差程度尚未確定');
@@ -19,7 +33,7 @@
       evaluable + ' 球中有 ' + counts[0] + ' 球超過' + label.zh + '。');
   }
 
-  function presentationFor(priority, hand, technicalAssessments) {
+  function presentationFor(priority, hand) {
     const members = priority.members ?? [priority];
     const representative = members.find(member => priority.impactProxy && member.impactProxy === priority.impactProxy)
       ?? members.find(member => member.materiality.level === priority.materiality.level) ?? members[0];
@@ -191,7 +205,7 @@
         direction, directionNote,
         curve: { distribution: display.shapesLine, classified: pattern.eligible, curved,
           confirmed: flight.status === 'MEANINGFUL_VARIATION' && flight.evidence?.method === 'DIRECT_CURVE', copy: display.flight },
-        notes: noteworthy(['landing', 'carry', 'start', 'curve', 'repeatability', 'shape']),
+        notes: noteworthy(['landing', 'carry', 'start', 'curve', 'shape']),
       },
       height: { ...trajectory(club, official.consistency.apex.minimum), notes: noteworthy(['height']), goal: display.heightGoal },
     };
@@ -250,7 +264,16 @@
       if (consistency.apex.status === 'PASS') strengths.push(pair('Flight height stayed within its consistency range.', '彈道高度維持在穩定度容許範圍內。'));
       const strengthHighlights = strengthsFor(club, group, measurements[group.club] ?? {},
         (decision.physicsInputs ?? []).filter(shot => club.rows.some(row => row.id === shot.id)), readingFlags);
-      return { ...group, strengths, strengthHighlights, charts: chartsFor(club, assessedClub, group, decision, hand),
+      const detected = decision.detected.find(item => item.club === group.club);
+      const findings = detected.problems.flatMap(item => {
+        const copy = observationCopy[item.kind];
+        if (!copy) return [];
+        const method = item.evidence.comparison?.method;
+        const basis = method === 'DIRECT_CURVE' ? pair('Based on tracked Curve.', '依據實測彎曲量。')
+          : method === 'BEND_PROXY' ? pair('Based on estimated start-to-landing bend.', '依據從起飛至落點的側向偏移估計。') : null;
+        return [basis ? join([copy, basis], ' ') : copy];
+      });
+      return { ...group, extra: [...group.extra, ...findings], strengths, strengthHighlights, charts: chartsFor(club, assessedClub, group, decision, hand),
         coverage: measurementCoverage(club, reverse),
       };
     });
@@ -282,8 +305,8 @@
       monitoringCount: decision.monitoring.length, tiedCandidates: decision.tiedCandidates.map(({ id, club, memberIds, materiality }) =>
         ({ id, club, memberIds, level: materiality.level })),
       remainingSelectionSlots: decision.remainingSelectionSlots, unresolvedAssessments: decision.unresolvedAssessments,
-      audit: { assessed, decision, clubs, readingFlags,
-        ballFlight: clubs.map(club => window.ShotModel.assessBallFlight(club, reverse, window.Phase3A.lateralEvidence)) } };
+      performanceProblems: decision.detected.flatMap(item => item.problems),
+      audit: { assessed, decision, clubs, readingFlags, ballFlight: decision.ballFlight } };
   }
 
   window.AnalysisReport = Object.freeze({ build });

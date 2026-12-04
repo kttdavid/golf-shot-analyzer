@@ -224,7 +224,7 @@ test("duplicate source shot numbers across clubs remain distinct and incomparabl
 
 test("a single miss can remain monitoring while insufficiency and satisfactory performance stay distinct", () => {
   const app = browser();
-  const satisfactoryRows = satisfactory(10, "Driver");
+  const satisfactoryRows = satisfactory(10, "Driver").map((row, i) => ({ ...row, ball_speed_mph: 119 + i / 10 }));
   const passed = app.analyze(toCsv(satisfactoryRows));
   assert.equal(passed.status, "SATISFACTORY");
   assert.equal(passed.priorities.length, 0);
@@ -585,4 +585,125 @@ test("missing or suspect readings leave usable measurements visible without fill
   assert.equal(audit.directional.curveMagnitude.BEND_PROXY.count, 0);
   assert.equal(audit.directional.landingDirection.accuracy.status, "insufficient_data");
   assert.equal(carryDistance.status, "PASS");
+});
+
+test("Phase 3A distinguishes start pattern, start variation and explicit shot intention", () => {
+  const base = satisfactory(10, "7 Iron");
+  const right = base.map(row => ({ ...row, launch_direction_deg: 4 }));
+  const kinds = model => model.performanceProblems.map(problem => problem.kind);
+  const normal = browser().analyze(toCsv(right));
+  assert.equal(normal.audit.assessed.clubs[0].assessments.goalMatch.status, "not_requested");
+  assert.ok(!kinds(normal).some(kind => kind.startsWith("START_LINE")));
+  const straight = browser({ mode: "specific", shape: "Straight" }).analyze(toCsv(right));
+  assert.ok(kinds(straight).includes("START_LINE_PATTERN"));
+  assert.equal(straight.performanceProblems.find(problem => problem.kind === "SHOT_SHAPE_INTENTION_MISMATCH").evidence.intention, "Straight");
+  assert.ok(straight.audit.assessed.findings.some(finding => finding.dimension === "shape" && finding.type === "PATTERN_PROBLEM"));
+  assert.equal(straight.audit.decision.detections.find(problem => problem.domain === "shotIntentionMismatch").materiality.level, null);
+  const varied = base.map((row, i) => ({ ...row, launch_direction_deg: i % 2 ? -5 : 5 }));
+  assert.ok(kinds(browser().analyze(toCsv(varied))).includes("START_LINE_INCONSISTENCY"));
+  const draw = browser({ mode: "specific", shape: "Draw" }).analyze(toCsv(right.map(row => ({ ...row, spin_axis: 8 }))));
+  const mismatch = draw.performanceProblems.find(problem => problem.kind === "CURVE_INTENTION_MISMATCH");
+  assert.equal(mismatch.evidence.intention, "Draw");
+  assert.equal(mismatch.shotIds.length, 10);
+});
+
+test("Phase 3A separates curve direction from magnitude with tracked and estimated evidence", () => {
+  const base = satisfactory(10, "7 Iron");
+  const tracked = (curve, spin = () => 4) => base.map((row, i) => ({
+    ...row, curve_yd: curve(i), curve_source: "measured", curve_reference: "initial_launch_line", spin_axis: spin(i),
+  }));
+  const detectCurve = rows => browser().analyze(toCsv(rows)).performanceProblems.filter(problem => problem.kind.startsWith("CURVE_"));
+  const magnitude = detectCurve(tracked(i => i % 2 ? 3 : 17));
+  assert.deepEqual(magnitude.map(problem => problem.kind), ["CURVE_MAGNITUDE_INCONSISTENCY"]);
+  assert.equal(magnitude[0].evidence.comparison.method, "DIRECT_CURVE");
+  const direction = detectCurve(tracked(i => i % 2 ? -15 : 15, i => i % 2 ? -4 : 4));
+  assert.deepEqual(direction.map(problem => problem.kind), ["CURVE_DIRECTION_INCONSISTENCY"]);
+  assert.equal(direction[0].evidence.comparison.method, "DIRECT_CURVE");
+  assert.deepEqual(detectCurve(tracked(i => i % 2 ? -.1 : .1, i => i % 2 ? -.7 : .7)), []);
+  const neutralToCurved = detectCurve(tracked(i => i % 2 ? -.1 : 15, i => i % 2 ? -.7 : 8));
+  assert.deepEqual(neutralToCurved.map(problem => problem.kind), ["CURVE_MAGNITUDE_INCONSISTENCY"]);
+  assert.deepEqual(detectCurve(tracked(i => i % 2 ? -15 : 15).slice(0, 4)), []);
+  const proxyRows = base.map((row, i) => ({
+    ...row, launch_direction_deg: i % 2 ? -2 : 2, spin_axis: i % 2 ? 4 : -4,
+    offline: i % 2 ? 14 : -14,
+  }));
+  const app = browser();
+  const proxy = app.analyze(toCsv(proxyRows));
+  const proxyDirection = proxy.performanceProblems.find(problem => problem.kind === "CURVE_DIRECTION_INCONSISTENCY");
+  assert.equal(proxyDirection.evidence.comparison.method, "BEND_PROXY");
+  const mirrored = browser({ hand: "left" }).analyze(toCsv(proxyRows.map(row => ({
+    ...row, launch_direction_deg: -row.launch_direction_deg, spin_axis: -row.spin_axis, offline: -row.offline,
+  }))));
+  assert.deepEqual(mirrored.performanceProblems.map(problem => problem.kind), proxy.performanceProblems.map(problem => problem.kind));
+  assert.ok(proxy.audit.decision.detections.every(problem => !/repeatability/i.test(problem.id)));
+  assert.ok(!proxy.priorities.some(problem => /repeatability/i.test(problem.title.en)));
+});
+
+test("landing accuracy and landing consistency stay independent and keep shot-level route evidence", () => {
+  const base = satisfactory(10, "7 Iron");
+  const report = browser({ level: "tour" }).analyze(toCsv(base.map((row, i) => ({
+    ...row, offline: i % 2 ? -9 : 9, launch_direction_deg: i % 2 ? -3 : 3,
+  }))));
+  const audit = report.audit.ballFlight[0].directional;
+  assert.equal(audit.landingDirection.accuracy.verdict, "pass");
+  const spread = report.performanceProblems.find(problem => problem.kind === "LANDING_DIRECTION_INCONSISTENCY");
+  assert.equal(spread.assessment.status, "FAIL");
+  assert.equal(spread.evidence.shots.length, 10);
+  assert.ok(spread.evidence.curveMagnitude.BEND_PROXY.count > 0);
+  assert.ok(!report.performanceProblems.some(problem => problem.kind === "LANDING_DIRECTION_PATTERN"));
+  const repeated = browser().analyze(toCsv(base.map(row => ({ ...row, offline: 20 }))));
+  assert.ok(repeated.performanceProblems.some(problem => problem.kind === "LANDING_DIRECTION_PATTERN"));
+  assert.ok(!repeated.performanceProblems.some(problem => problem.kind === "LANDING_DIRECTION_INCONSISTENCY"));
+});
+
+test("height spread is detected with stable Carry and no height intention", () => {
+  const base = satisfactory(10, "7 Iron");
+  const report = browser().analyze(toCsv(base.map((row, i) => ({ ...row, height_ft: i % 2 ? 66 : 86 }))));
+  assert.equal(report.audit.ballFlight[0].heightAndDistance.carryDistance.status, "PASS");
+  const apex = report.performanceProblems.find(problem => problem.kind === "APEX_INCONSISTENCY");
+  assert.equal(apex.category, "height");
+  assert.equal(apex.assessment.observedRange, 20);
+  assert.equal(apex.evidence.intention, null);
+  assert.equal(report.audit.decision.detections.find(problem => problem.domain === "apexConsistency").status, "UNRESOLVED_MATERIALITY");
+  const referenceOnly = browser().analyze(toCsv(base.map(row => ({ ...row, height_ft: 59 }))));
+  assert.equal(referenceOnly.performanceProblems.find(problem => problem.kind === "APEX_TOO_LOW").evidence.referenceOnly, true);
+  assert.ok(referenceOnly.performanceProblems.every(problem => problem.category === "height"));
+  for (const [height, kind] of [[59, "APEX_TOO_LOW"], [119, "APEX_TOO_HIGH"]]) {
+    const target = browser({ mode: "specific", traj: "mid" }).analyze(toCsv(base.map(row => ({ ...row, height_ft: height }))));
+    assert.equal(target.performanceProblems.find(problem => problem.kind === kind).evidence.intention, "medium");
+  }
+});
+
+test("driver energy uses paired speeds and the inclusive Smash Factor band", () => {
+  const base = satisfactory(10, "Driver");
+  const read = (club, balls) => browser().analyze(toCsv(base.map((row, i) => ({
+    ...row, club, club_speed_mph: 80, ball_speed_mph: balls(i), launch_angle_deg: 12 + (i % 2), spin_rate_rpm: 2200 + i,
+  }))));
+  const low = read("Driver", () => 115.2);
+  assert.equal(low.audit.decision.detected[0].driverEfficiency.energyTransfer.status, "BELOW_REFERENCE_PATTERN");
+  assert.ok(low.performanceProblems.some(problem => problem.kind === "DRIVER_ENERGY_TRANSFER"));
+  for (const balls of [() => 116, () => 120, i => i < 7 ? 115.2 : 116]) {
+    const report = read("Driver", balls);
+    assert.ok(!report.performanceProblems.some(problem => problem.kind === "DRIVER_ENERGY_TRANSFER"));
+  }
+  assert.equal(read("7 Iron", () => 110).audit.decision.detected[0].driverEfficiency, null);
+});
+
+test("driver flight efficiency needs comparable recorded launch, spin, speed and carry", () => {
+  const rows = satisfactory(10, "Driver").map((row, i) => ({
+    ...row, carry: i < 5 ? 200 + i : 240 + i, ball_speed_mph: 145, club_speed_mph: 100,
+    launch_angle_deg: i < 5 ? 9 : 14, spin_rate_rpm: i < 5 ? 3400 : 2400,
+  }));
+  const read = shots => browser().analyze(toCsv(shots));
+  const report = read(rows);
+  const finding = report.performanceProblems.find(problem => problem.kind === "DRIVER_BALL_FLIGHT_EFFICIENCY");
+  assert.equal(finding.assessment.status, "REPEATED_COMPARABLE_CARRY_SHORTFALL");
+  assert.equal(finding.shotIds.length, 5);
+  assert.ok(finding.assessment.comparisons.every(item => item.equalRecordedBallSpeed === 145 && item.referenceShotIds.length === 2));
+  assert.ok(report.performanceProblems.some(problem => problem.kind === "CARRY_INCONSISTENCY"));
+  for (const weaker of [rows.map((row, i) => ({ ...row, ball_speed_mph: 145 + i })),
+    rows.map(row => ({ ...row, launch_angle_deg: "" })), rows.map(row => ({ ...row, spin_rate_rpm: "" })),
+    rows.map(row => ({ ...row, launch_angle_deg: 12, spin_rate_rpm: 2200 }))]) {
+    assert.ok(!read(weaker).performanceProblems.some(problem => problem.kind === "DRIVER_BALL_FLIGHT_EFFICIENCY"));
+  }
 });

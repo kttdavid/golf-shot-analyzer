@@ -4,7 +4,7 @@
   const sorted = values => [...new Set(values)].sort();
   const mean = values => [...values].sort((a, b) => a - b).reduce((sum, value) => sum + value / values.length, 0);
   const trusted = (row, field) => finite(row[field]) && !row.untrusted?.includes(field) && !row.evidenceUntrusted?.includes(field);
-  const dimensions = { carry: 'carryConsistency', landing: 'landingAccuracy', repeatability: 'ballFlightRepeatability',
+  const dimensions = { carry: 'carryConsistency', landing: 'landingAccuracy',
     start: 'shotIntentionMismatch', curve: 'shotIntentionMismatch', shape: 'shotIntentionMismatch', height: 'trajectoryHeight' };
   const precedence = ['CONSISTENCY_PROBLEM', 'PATTERN_PROBLEM'];
 
@@ -54,11 +54,11 @@
     if (a.club !== b.club) return false;
     const landing = a.dimension === 'landing' ? a : b.dimension === 'landing' ? b : null;
     const other = landing === a ? b : a;
-    if (!landing || !['start', 'curve', 'shape', 'repeatability'].includes(other.dimension)) return false;
+    if (!landing || !['start', 'curve', 'shape'].includes(other.dimension)) return false;
     const misses = new Map((landing.details.misses ?? []).map(miss => [miss.id, miss.side]));
-    if (other.dimension === 'repeatability') {
-      const wings = other.details.evidence?.wings?.map(wing => wing.map(row => row.id));
-      return !!wings && landing.shotIds.every(id => wings.some(wing => wing.includes(id)))
+    const wings = other.details.evidence?.wings?.map(wing => wing.map(row => row.id));
+    if (wings) {
+      return landing.shotIds.every(id => wings.some(wing => wing.includes(id)))
         && wings.some(wing => wing.every(id => misses.has(id)));
     }
     return other.shotIds.length > 0 && other.shotIds.every(id => {
@@ -84,7 +84,7 @@
     for (const { club, rows, official } of clubs) {
       const assessedClub = decision.clubs.find(group => group.club === club)?.assessments ?? {};
       for (const [dimension, assessment] of Object.entries({
-        carry: official.consistency.carry, landing: official.accuracy, repeatability: assessedClub.ballFlightConsistency,
+        carry: official.consistency.carry, landing: official.accuracy,
         shape: official.goalMatch, height: assessedClub.heightGoal,
       })) {
         const id = club + ':' + dimension;
@@ -132,6 +132,47 @@
     return { problems, assessmentCoverage, alignments: alignObservations(observations) };
   }
 
+  function appendDetectedProblems(input, observations, detected) {
+    const extra = [];
+    for (const { club, problems } of detected) {
+      const curve = problems.filter(item => ['CURVE_DIRECTION_INCONSISTENCY', 'CURVE_MAGNITUDE_INCONSISTENCY'].includes(item.kind));
+      const start = problems.find(item => item.kind === 'START_LINE_INCONSISTENCY');
+      const wingsKey = comparison => comparison && JSON.stringify(comparison.wings.map(wing => sorted(wing.map(row => row.id))).sort());
+      const sameRoute = start?.evidence.comparison && curve.some(item =>
+        wingsKey(item.evidence.comparison) === wingsKey(start.evidence.comparison));
+      const landingHasAccuracyProblem = input.problems.find(item => item.id === club + ':landing')?.shotIds.length > 0;
+      for (const [dimension, domain, records] of [
+        ['start', 'startLineConsistency', start && !sameRoute ? [start] : []],
+        ['curve', 'curveConsistency', curve],
+        ['landing', 'landingDirectionConsistency', landingHasAccuracyProblem ? [] : problems.filter(item => item.kind === 'LANDING_DIRECTION_INCONSISTENCY')],
+        ['height', 'apexConsistency', problems.filter(item => item.kind === 'APEX_INCONSISTENCY'
+          && !input.problems.some(candidate => candidate.id === club + ':height'))],
+        ['distanceEfficiency', 'distanceEfficiency', problems.filter(item => item.dimension === 'distanceEfficiency')],
+      ]) {
+        if (!records.length) continue;
+        const id = club + ':' + domain;
+        const shotIds = sorted(records.flatMap(item => item.shotIds));
+        const { type, assessment } = records[0];
+        const comparison = records.find(item => item.evidence.comparison)?.evidence.comparison;
+        const observation = comparison ? { id, club, dimension, shotIds,
+          details: { evidence: comparison, eligible: shotIds.length } } : undefined;
+        input.problems.push({ id, club, domain, type, formalTypes: sorted(records.map(item => item.type).filter(Boolean)),
+          established: true, shotIds, assessment, observation, findings: records, intentionRelevant: false });
+        if (observation) extra.push(observation);
+      }
+    }
+    // One route may support the same landing problem. Multiple independently
+    // sampled routes stay visible as evidence rather than claiming one cause.
+    const related = new Set();
+    for (const observation of extra) {
+      const landing = observations.find(item => observationLinks(observation, item));
+      if (!landing || related.has(landing.id)) continue;
+      related.add(landing.id);
+      input.alignments.push({ a: observation.id, b: landing.id, reason: 'ALIGNED_OBJECTIVE' });
+    }
+    return extra.filter(item => finite(item.details.evidence.launchGap) && finite(item.details.evidence.spinGap));
+  }
+
   function supportedBenefits(problems, links) {
     const comparisonKey = link => JSON.stringify([link.affectedId, link.baselineId]);
     return problems.map(problem => {
@@ -145,19 +186,25 @@
   }
 
   function decideSession({ clubs, decision, settings, handedness, benefitContexts = [], clubCategoryFor, ...options }) {
+    const shots = ['left', 'right'].includes(handedness)
+      ? window.PriorityCsv.physicsShots(clubs, handedness, benefitContexts, clubCategoryFor) : [];
+    const measurements = shots.length ? window.PhysicsReverseInference.analyze({ shots }).observations : [];
+    const observed = new Map(measurements.map(shot => [shot.shotId, shot]));
+    const ballFlight = clubs.map(club => window.ShotModel.assessBallFlight(club, observed, window.Phase3A.lateralEvidence));
+    const detected = clubs.map((club, i) => window.Phase3A.detectProblems(club,
+      decision.clubs.find(item => item.club === club.club), ballFlight[i], observed, settings));
     const input = assessmentInputs(clubs, decision, settings);
+    const comparableRoutes = appendDetectedProblems(input, decision.observations, detected);
     const links = benefitContexts.length && new Set(input.problems.map(problem => problem.domain)).size > 1
       ? window.PriorityBenefits.evaluate({ ...decision,
-        priorities: decision.observations.filter(item => item.eligibleForPriority && input.problems.some(problem => problem.id === item.id)),
+        priorities: [...decision.observations.filter(item => item.eligibleForPriority && input.problems.some(problem => problem.id === item.id)),
+          ...comparableRoutes],
       }, benefitContexts) : {};
     const result = window.PriorityDecision.decide({ ...options, ...input, problems: supportedBenefits(input.problems, links),
       intention: settings.intent?.shape || settings.intent?.height ? { mode: 'explicit' } : { mode: 'normal' },
       alignments: [...input.alignments, ...(options.alignments ?? [])],
     });
-    const shots = ['left', 'right'].includes(handedness)
-      ? window.PriorityCsv.physicsShots(clubs, handedness, benefitContexts, clubCategoryFor) : [];
-    const measurements = shots.length ? window.PhysicsReverseInference.analyze({ shots }).observations : [];
-    return { ...result, physicsInputs: shots, formalFindings: decision.findings, measurements };
+    return { ...result, physicsInputs: shots, formalFindings: decision.findings, measurements, ballFlight, detected };
   }
 
   window.PrioritySession = Object.freeze({ decideSession });

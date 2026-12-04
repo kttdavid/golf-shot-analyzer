@@ -72,7 +72,17 @@
 
   function phase3aDecision() {
     const assessed = window.Phase3A.assess(outcomeInputs(), outcomeSettings());
-    return { ...assessed, priorities: choosePriorities(assessed.observations) };
+    const clubs = assessed.clubs.map(club => {
+      const flight = club.assessments.ballFlightConsistency;
+      if (flight.status !== 'MEANINGFUL_VARIATION') return club;
+      const [first, second] = flight.evidence.wings;
+      const observation = { id: club.club + ':repeatability', dimension: 'repeatability', club: club.club, details: flight,
+        explicitGoal: false, band: 'MEANINGFUL', shotIds: [...new Set([...first, ...second].map(row => row.id))].sort(),
+        count: Math.min(first.length, second.length), eligible: flight.eligible, characteristic: null, eligibleForPriority: true };
+      return { ...club, observations: [...club.observations, observation] };
+    });
+    const observations = clubs.flatMap(club => club.observations);
+    return { ...assessed, clubs, observations, priorities: choosePriorities(observations) };
   }
   function phase3bEvidence(decision) {
     return window.Phase3B.evaluate(decision, benefitContexts(outcomeInputs()).map(context => ({ ...context, radiusReference: RADREF[radCat(context.club)] })));

@@ -56,10 +56,10 @@
     return null;
   }
 
-  function repeatability(rows) {
+  function repeatability(rows, bendFor = lateralEvidence) {
     const eligible = rows.filter(row => trusted(row, 'launch_dir') && trusted(row, 'spin_axis')
       && row.pattern.startSide != null && row.pattern.curveSide != null);
-    const base = { eligible: eligible.length, total: rows.length, status: 'INSUFFICIENT_DATA', evidence: null };
+    const base = { eligible: eligible.length, total: rows.length, status: 'INSUFFICIENT_DATA', evidence: null, routes: {} };
     if (eligible.length < V1.minimumPaired || !reached(eligible.length, rows.length, V1.pairedFraction)) return base;
     const groupSize = Math.max(V1.minimumGroup, Math.ceil(V1.groupFraction * eligible.length));
     const bins = new Map();
@@ -83,6 +83,10 @@
       }
     }
     let angular = null, corroborated = null;
+    const routes = {};
+    const prefer = (existing, candidate) => !existing
+      || (existing.method === candidate.method && candidate.bendGap / candidate.reference > existing.bendGap / existing.reference)
+      || candidate.method === 'DIRECT_CURVE' && existing.method !== candidate.method;
     for (const pair of pairs) {
       const centres = pair.map(group => ({
         launch: median(group.map(row => row.launch_dir)), spin: median(group.map(row => row.spin_axis)),
@@ -97,7 +101,7 @@
       angular ??= comparison;
       for (const method of ['DIRECT_CURVE', 'BEND_PROXY']) {
         const wings = pair.map(group => group.flatMap(row => {
-          const bend = lateralEvidence(row);
+          const bend = bendFor(row);
           return trustedPositive(row, 'carry') && bend?.method === method ? [{ ...bend, carry: row.carry, id: row.id }] : [];
         }));
         if (wings.some(group => group.length < V1.minimumGroup)) continue;
@@ -105,12 +109,20 @@
         const bendGap = Math.abs(median(wings[0].map(row => row.value)) - median(wings[1].map(row => row.value)));
         if (!atLeast(bendGap, V1.bendFraction * reference, reference)) continue;
         const evidence = { ...comparison, wings, bendGap, reference, method };
-        if (!corroborated || (corroborated.method === method && bendGap / reference > corroborated.bendGap / corroborated.reference)
-          || method === 'DIRECT_CURVE' && corroborated.method !== method) corroborated = evidence;
+        if (prefer(corroborated, evidence)) corroborated = evidence;
+        if (atLeast(launchGap, V1.launchSeparation) && prefer(routes.start, evidence)) routes.start = evidence;
+        const [a, b] = wings.map(wing => median(wing.map(row => row.value)));
+        if (atLeast(spinGap, V1.spinSeparation)) {
+          const [firstSide, secondSide] = pair.map(group => group[0].pattern.curveSide);
+          if (firstSide * secondSide < 0 && SIDE(a) === firstSide && SIDE(b) === secondSide
+            && prefer(routes.curveDirection, evidence)) routes.curveDirection = evidence;
+          if (atLeast(Math.abs(Math.abs(a) - Math.abs(b)), V1.bendFraction * reference, reference)
+            && prefer(routes.curveMagnitude, evidence)) routes.curveMagnitude = evidence;
+        }
       }
     }
     return { ...base, status: corroborated ? 'MEANINGFUL_VARIATION' : angular ? 'ANGULAR_ONLY' : 'NO_MEANINGFUL_VARIATION',
-      evidence: corroborated ?? angular };
+      evidence: corroborated ?? angular, routes };
   }
 
   function diagnostic(rows, metric, assess, stable, minimum, { targeted = false } = {}) {
@@ -171,14 +183,14 @@
     return { valid: true, value, side, excess, edge: boundary, acceptable: Math.abs(value) <= boundary,
       band: !corroborate || corroborate(row) ? grade(Math.abs(value), boundary, angularBands(metric === 'launch_dir' ? 'start' : 'curve')) : null };
   }
-  function heightReading(row, target, reference, materialCarry) {
+  function heightReading(row, target, reference) {
     if (!trustedPositive(row, 'apex')) return null;
     const value = row.apex;
     if (!target) {
       if (reference == null) return { valid: true, value };
       const excess = Math.abs(value - reference);
       return { valid: true, value, side: SIDE(value - reference), edge: reference, excess,
-        band: materialCarry.has(row.id) ? grade(Math.max(value, reference), Math.min(value, reference), V1.height, reference) : null };
+        band: grade(Math.max(value, reference), Math.min(value, reference), V1.height, reference) };
     }
     if (!row.heightBand) return null;
     const [low, high] = row.heightBand;
@@ -231,7 +243,6 @@
       tolerance: consistency[key].tolerance, minimum: consistency[key].minimum, ...options,
     }).status === 'PASS';
     const carryOptions = { fraction: config.carryFraction, minimum };
-    const shortCarry = new Set();
     const directFor = (row, side) => {
       const bend = lateralEvidence(row);
       return bend && trustedPositive(row, 'carry') && SIDE(bend.value) === side
@@ -251,7 +262,6 @@
     const assessCarry = (row, reference) => distanceReading(row, reference, intent.carryTarget);
     const carry = diagnostic(rows, 'carry', assessCarry, stableFor('carry', carryOptions), minimum);
     if (carry?.misses.length) {
-      carry.misses.filter(entry => entry.side < 0).forEach(entry => shortCarry.add(entry.id));
       if (intent.carryTarget > 0 && carry.misses.every(entry => entry.side < 0)
         && dominant(carry.misses.length, carry.eligible)) carry.characteristic = 'REPEATED_PATTERN';
       add('carry', carry);
@@ -310,8 +320,9 @@
       }
     }
 
-    const height = diagnostic(rows, 'apex', (row, reference) => heightReading(row, heightTarget, reference, shortCarry),
-      stableFor('apex', { method: 'TOTAL_RANGE' }), heightMinimum, { targeted: !!heightTarget });
+    const height = heightTarget || consistency.apex.status === 'FAIL'
+      ? diagnostic(rows, 'apex', (row, reference) => heightReading(row, heightTarget, reference),
+        stableFor('apex', { method: 'TOTAL_RANGE' }), heightMinimum, { targeted: !!heightTarget }) : null;
     if (heightTarget) formalPattern(rows, 3, heightRows.map(row => ({ id: row.id,
       undesirable: row.heightClass === heightTarget ? null : row.heightClass })), 'height', findings);
     if (height?.misses.length || heightGoal.status === 'mismatch') {
@@ -327,13 +338,181 @@
 
     const conflicts = rows.filter(row => row.curveConflict || row.untrusted?.some(
       field => ['carry', 'offline', 'launch_dir', 'spin_axis', 'apex', 'curve'].includes(field)));
-    if (flight.status === 'MEANINGFUL_VARIATION') {
-      const [first, second] = flight.evidence.wings;
-      add('repeatability', flight, { band: 'MEANINGFUL', shotIds: [...new Set([...ids(first), ...ids(second)])].sort(compareText),
-        count: Math.min(first.length, second.length) });
-    }
     return { club, scope, assessments, findings: findings.map(finding => ({ ...finding, scope })),
       observations, conflictingShotIds: ids(conflicts) };
+  }
+
+  function curveEvidence(rows, phase2, measured) {
+    const bends = new Map(Object.entries(phase2.directional.curveDirection).flatMap(([method, series]) =>
+      series.samples.map(sample => [sample.shotId, { value: sample.value, method }])));
+    const axisIds = new Set(phase2.directional.spinAxis.signed.samples.map(sample => sample.shotId));
+    const usable = rows.map(row => {
+      const readings = measured.get(row.id)?.readings;
+      return { ...row, carry: readings?.carry?.value ?? null, launch_dir: readings?.launchDirection?.value == null ? null : row.launch_dir,
+        spin_axis: axisIds.has(row.id) ? row.spin_axis : null };
+    });
+    const { routes } = repeatability(usable, row => bends.get(row.id));
+    // Tracked displacement can show material curvature variation directly,
+    // including sessions with a stable or missing reported Spin Axis.
+    const tracked = usable.flatMap(row => {
+      const bend = bends.get(row.id);
+      return bend?.method === 'DIRECT_CURVE' && trustedPositive(row, 'carry')
+        ? [{ ...bend, id: row.id, carry: row.carry }] : [];
+    });
+    if (tracked.length < V1.minimumPaired || !reached(tracked.length, rows.length, V1.pairedFraction)) return routes;
+    const minimum = Math.max(V1.minimumGroup, Math.ceil(V1.groupFraction * tracked.length));
+    const directComparison = (wings, measure, bothSides = false) => {
+      if (wings.some(wing => wing.length < minimum)) return null;
+      const reference = median(wings.flat().map(row => row.carry));
+      const centres = wings.map(wing => median(wing.map(measure)));
+      const bendGap = Math.abs(centres[0] - centres[1]);
+      const limit = V1.bendFraction * reference;
+      if (!atLeast(bendGap, limit, reference)
+        || bothSides && centres.some(value => !atLeast(Math.abs(value), limit, reference))) return null;
+      return { wings, groups: wings.map(ids), bendGap, reference, method: 'DIRECT_CURVE' };
+    };
+    const sides = [-1, 1].map(side => tracked.filter(row => SIDE(row.value) === side));
+    const direction = directComparison(sides, row => row.value, true);
+    const magnitudes = numeric(tracked.map(row => Math.abs(row.value)));
+    const low = magnitudes[minimum - 1], high = magnitudes[magnitudes.length - minimum];
+    const magnitude = low < high && directComparison([
+      tracked.filter(row => Math.abs(row.value) <= low),
+      tracked.filter(row => Math.abs(row.value) >= high),
+    ], row => Math.abs(row.value));
+    return { ...routes, ...(direction ? { curveDirection: direction } : {}),
+      ...(magnitude ? { curveMagnitude: magnitude } : {}) };
+  }
+
+  function driverEfficiency(rows, measured, reference, minimum) {
+    // Retain recorded launch conditions; declared derived values and unusable
+    // readings cannot stand in for observed speeds or carry.
+    const usable = (row, field) => {
+      const reading = measured.get(row.id)?.readings[field];
+      return reading?.value != null && !['derived_by_app', 'calculated_by_device'].includes(reading.reported.provenance)
+        ? reading.value : null;
+    };
+    const samples = rows.map(row => ({ id: row.id, clubSpeed: usable(row, 'clubSpeed'), ballSpeed: usable(row, 'ballSpeed'),
+      launch: usable(row, 'launchAngle'), spin: usable(row, 'spinRate'), carry: usable(row, 'carry') }));
+    const energy = samples.filter(row => row.clubSpeed > 0 && row.ballSpeed > 0).map(row => {
+      const below = !nonnegativeDecimalSum([[row.ballSpeed], [-reference[0], row.clubSpeed]]);
+      const above = !nonnegativeDecimalSum([[reference[1], row.clubSpeed], [-row.ballSpeed]]);
+      return { ...row, smash: row.ballSpeed / row.clubSpeed, position: below ? 'BELOW' : above ? 'ABOVE' : 'WITHIN' };
+    });
+    const below = energy.filter(row => row.position === 'BELOW');
+    const energyCovered = sufficient(energy.length, rows.length, minimum);
+    const energyEstablished = energyCovered && dominant(below.length, energy.length);
+    const complete = samples.filter(row => row.ballSpeed > 0 && row.carry > 0 && row.launch != null && row.spin >= 0 && row.spin != null);
+    const bySpeed = new Map();
+    for (const row of complete) {
+      if (!bySpeed.has(row.ballSpeed)) bySpeed.set(row.ballSpeed, []);
+      bySpeed.get(row.ballSpeed).push(row);
+    }
+    const comparisons = [];
+    for (const group of bySpeed.values()) {
+      const peers = [...group].sort((a, b) => b.carry - a.carry || compareText(a.id, b.id)).slice(0, V1.minimumGroup);
+      if (peers.length < V1.minimumGroup) continue;
+      for (const row of group) {
+        if (peers.every(peer => peer.carry > row.carry && grade(peer.carry, row.carry, V1.carry, peer.carry)
+          && (peer.launch !== row.launch || peer.spin !== row.spin))) {
+          comparisons.push({ shotId: row.id, referenceShotIds: ids(peers), equalRecordedBallSpeed: row.ballSpeed });
+        }
+      }
+    }
+    const flightCovered = sufficient(complete.length, rows.length, minimum);
+    const flightEstablished = flightCovered && comparisons.length >= V1.minimumGroup;
+    return {
+      energyTransfer: { reference, status: energyEstablished ? 'BELOW_REFERENCE_PATTERN' : energyCovered ? 'DESCRIPTIVE' : 'INSUFFICIENT_DATA',
+        eligible: energy.length, samples: energy, shotIds: ids(below) },
+      ballFlight: { status: flightEstablished ? 'REPEATED_COMPARABLE_CARRY_SHORTFALL' : flightCovered ? 'DESCRIPTIVE' : 'INSUFFICIENT_DATA',
+        eligible: complete.length, samples, comparisons },
+    };
+  }
+
+  function detectProblems(input, assessed, phase2, measured, config) {
+    const { club, rows: source, official } = input;
+    const rows = [...source].sort((a, b) => compareText(a.id, b.id));
+    const { goalMatch, heightGoal, consistency } = assessed.assessments;
+    const route = curveEvidence(rows, phase2, measured);
+    const problems = [];
+    const add = (category, kind, dimension, type, shotIds, assessment, evidence = {}) => {
+      problems.push({ id: club + ':' + kind, club, category, kind, dimension, type,
+        shotIds: [...new Set(shotIds)].sort(compareText), assessment, evidence });
+    };
+    const pattern = dimension => assessed.findings.find(item => item.type === 'PATTERN_PROBLEM' && item.dimension === dimension);
+    const shotIdsFor = (field, result) => ids(rows.filter(row => trusted(row, field)
+      && !row.evidenceUntrusted?.includes(field) && (row[field] < result.lower || row[field] > result.upper)));
+    const allApex = ids(rows.filter(row => trustedPositive(row, 'apex') && !row.evidenceUntrusted?.includes('apex')));
+    const wingsIds = evidence => evidence?.wings.flatMap(ids) ?? [];
+    const landingRelated = rows.map(row => ({ shotId: row.id, status: row.officialAccuracy,
+      startLine: row.pattern.startSide == null ? null : row.launch_dir, spinAxis: row.pattern.curveSide == null ? null : row.spin_axis }));
+    const landingEvidence = { startLine: phase2.directional.startLine,
+      curveDirection: phase2.directional.curveDirection, curveMagnitude: phase2.directional.curveMagnitude, shots: landingRelated };
+    for (const [dimension, kind, assessment] of [
+      ['start', 'START_LINE_PATTERN', goalMatch], ['landing', 'LANDING_DIRECTION_PATTERN', official.accuracy],
+    ]) {
+      const finding = pattern(dimension);
+      if (finding) add('directional', kind, dimension, finding.type, finding.shotIds, assessment,
+        dimension === 'landing' ? landingEvidence : { intention: goalMatch.target });
+    }
+    if (consistency.launch_dir.status === 'FAIL' || route.start) {
+      add('directional', 'START_LINE_INCONSISTENCY', 'start', 'CONSISTENCY_PROBLEM',
+        [...shotIdsFor('launch_dir', consistency.launch_dir), ...wingsIds(route.start)], consistency.launch_dir,
+        { comparison: route.start ?? null });
+    }
+    for (const [aspect, kind] of [['curveDirection', 'CURVE_DIRECTION_INCONSISTENCY'], ['curveMagnitude', 'CURVE_MAGNITUDE_INCONSISTENCY']]) {
+      if (route[aspect]) add('directional', kind, 'curve', 'CONSISTENCY_PROBLEM', wingsIds(route[aspect]), phase2.directional[aspect],
+        { comparison: route[aspect], spinAxis: phase2.directional.spinAxis });
+    }
+    if (goalMatch.status === 'mismatch') {
+      const misses = rows.filter(row => row.pattern.shape && row.pattern.shape !== goalMatch.target);
+      add('directional', 'SHOT_SHAPE_INTENTION_MISMATCH', 'shape', pattern('shape')?.type ?? null, ids(misses), goalMatch,
+        { intention: goalMatch.target });
+      const desiredSpin = { Straight: 0, Draw: -1, Fade: 1 }[goalMatch.target];
+      const intendedStartMiss = { Straight: true, Draw: 'Hook', Fade: 'Slice' }[goalMatch.target];
+      const curveMisses = misses.filter(row => row.pattern.curveSide !== desiredSpin);
+      if (curveMisses.length) add('directional', 'CURVE_INTENTION_MISMATCH', 'curve', pattern('curve')?.type ?? null,
+        ids(curveMisses), goalMatch, { intention: goalMatch.target });
+      const startMisses = misses.filter(row => intendedStartMiss === true ? row.pattern.startSide !== 0
+        : row.pattern.shape === intendedStartMiss);
+      if (startMisses.length && !pattern('start')) {
+        const repeated = pattern('shape')?.variant === intendedStartMiss;
+        add('directional', repeated ? 'START_LINE_PATTERN' : 'START_LINE_INTENTION_MISMATCH',
+          'start', repeated ? 'PATTERN_PROBLEM' : null, ids(startMisses), goalMatch,
+          { intention: goalMatch.target });
+      }
+    }
+    if (consistency.offline.status === 'FAIL') {
+      add('directional', 'LANDING_DIRECTION_INCONSISTENCY', 'landing', 'CONSISTENCY_PROBLEM',
+        shotIdsFor('offline', consistency.offline), consistency.offline, landingEvidence);
+    }
+
+    if (consistency.apex.status === 'FAIL') add('height', 'APEX_INCONSISTENCY', 'height', 'CONSISTENCY_PROBLEM', allApex,
+      consistency.apex, { intention: heightGoal.target });
+    const target = heightGoal.target;
+    const heightRows = rows.filter(row => trustedPositive(row, 'apex') && row.heightBand && !row.evidenceUntrusted?.includes('apex'));
+    for (const [sign, kind] of [[-1, 'APEX_TOO_LOW'], [1, 'APEX_TOO_HIGH']]) {
+      const deviations = heightRows.map(row => ({ id: row.id, ...heightReading(row, target ?? 'medium', null) }))
+        .filter(row => row.side === sign);
+      const shots = target ? deviations : deviations.filter(row => row.band);
+      if (target ? heightGoal.status === 'mismatch' && shots.length
+        : sufficient(heightRows.length, rows.length, 3) && dominant(shots.length, heightRows.length)) {
+        add('height', kind, 'height', target ? pattern('height')?.type ?? null : null,
+          ids(shots), target ? heightGoal : null, { deviations: shots, intention: target, referenceOnly: !target });
+      }
+    }
+    if (consistency.carry.status === 'FAIL') add('distance', 'CARRY_INCONSISTENCY', 'carry', 'CONSISTENCY_PROBLEM',
+      shotIdsFor('carry', consistency.carry), consistency.carry);
+    const efficiency = input.clubCategory === 'drv' && config.driverSmashReference
+      ? driverEfficiency(rows, measured, config.driverSmashReference, config.minimum) : null;
+    if (efficiency?.energyTransfer.status === 'BELOW_REFERENCE_PATTERN') {
+      add('distance', 'DRIVER_ENERGY_TRANSFER', 'distanceEfficiency', 'PATTERN_PROBLEM',
+        efficiency.energyTransfer.shotIds, efficiency.energyTransfer);
+    }
+    if (efficiency?.ballFlight.status === 'REPEATED_COMPARABLE_CARRY_SHORTFALL') {
+      add('distance', 'DRIVER_BALL_FLIGHT_EFFICIENCY', 'distanceEfficiency', null,
+        efficiency.ballFlight.comparisons.map(item => item.shotId), efficiency.ballFlight);
+    }
+    return { club, problems, driverEfficiency: efficiency };
   }
 
   function assess(inputs, config) {
@@ -346,5 +525,5 @@
       classification: pattern && consistency ? 'BOTH' : pattern ? 'PATTERN_PROBLEM' : consistency ? 'CONSISTENCY_PROBLEM' : 'NEITHER' };
   }
 
-  window.Phase3A = Object.freeze({ assess, V1, repeatability, lateralEvidence });
+  window.Phase3A = Object.freeze({ assess, detectProblems, V1, repeatability, lateralEvidence });
 })();

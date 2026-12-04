@@ -51,9 +51,8 @@
 
   function comparisonGroup(priority, rows, patterns) {
     const selected = new Set(priority.shotIds);
-    if (priority.dimension === 'repeatability') {
-      const wings = priority.details.evidence?.wings;
-      if (wings?.length !== 2) return null;
+    const wings = priority.details.evidence?.wings;
+    if (wings?.length === 2) {
       // Flight routes are peers. The first group is a reproducible reference for deltas.
       const first = new Set(wings[0].map(row => row.id));
       const second = new Set(wings[1].map(row => row.id));
@@ -72,7 +71,7 @@
     const straightStart = patterns.find(item => item.dimension === 'start' && item.scope?.shapeTarget === 'Straight');
     const pattern = (priority.dimension === 'shape' ? straightStart : null)
       ?? patterns.find(item => item.dimension === priority.dimension)
-      ?? (['shape', 'start', 'curve', 'landing', 'repeatability'].includes(priority.dimension)
+      ?? (['shape', 'start', 'curve', 'landing'].includes(priority.dimension)
         ? patterns.find(item => item.dimension === 'start' || item.dimension === 'curve') : null);
     if (!pattern) return null;
     const { dimension, variant, scope } = pattern;
@@ -142,7 +141,8 @@
 
   function comparisonReadings(factor, a, b, priority, context) {
     if (!pairHas(a, b, FACTORS[factor])) return false;
-    const dimension = priority.dimension, field = OUTCOME[dimension];
+    const dimension = priority.dimension, routeComparison = !!priority.details.evidence?.wings;
+    const field = routeComparison ? null : OUTCOME[dimension];
     if (field && !pairHas(a, b, [field])) return false;
     if (dimension === 'landing' && [a, b].some(row => row.offlineSource === 'modeled')) return false;
     // Availability only. Direction, materiality and physical compatibility are
@@ -153,12 +153,12 @@
       if (factor === 'club_speed') return pairHas(a, b, ['ball_speed']);
       return factor === 'contact' && (pairHas(a, b, ['ball_speed']) || (wood(context.clubClass) && trajectory));
     }
-    const spin = dimension !== 'start' && pairHas(a, b, ['spin_axis']);
+    const spin = (routeComparison || dimension !== 'start') && pairHas(a, b, ['spin_axis']);
     const first = dimension === 'landing' ? flightRoute(a, context) : null;
     const route = first?.method && first.method === flightRoute(b, context)?.method;
     if (factor === 'contact') return wood(context.clubClass) && (spin || route);
     if (factor !== 'face_angle' && factor !== 'path') return false;
-    const start = dimension !== 'curve' && context.clubClass && !context.wedge
+    const start = (routeComparison || dimension !== 'curve') && context.clubClass && !context.wedge
       && pairHas(a, b, ['launch_dir', 'face_angle', 'path'])
       && [a, b].every(row => row.faceReference === 'local' || (row.faceReference == null && referenceStrike(row, context)));
     return a.faceReference === b.faceReference && a.faceReference !== 'center'
@@ -209,13 +209,14 @@
 
   function outcome(a, b, priority, miss, context) {
     const { dimension } = priority;
-    const field = OUTCOME[dimension];
+    const routeComparison = priority.details.evidence?.wings;
+    const field = routeComparison ? null : OUTCOME[dimension];
     if (!field) {
       const channels = [];
       if (dimension === 'shape') {
         if (a.pattern?.startSide !== b.pattern?.startSide) channels.push('launch_dir');
         if (a.pattern?.curveSide !== b.pattern?.curveSide) channels.push('spin_axis');
-      } else if (dimension === 'repeatability' && context.flightLimits) {
+      } else if (routeComparison && context.flightLimits) {
         const { launchGap, spinGap } = priority.details.evidence;
         if (launchGap >= context.flightLimits.launchSeparation) channels.push('launch_dir');
         if (spinGap >= context.flightLimits.spinSeparation) channels.push('spin_axis');
@@ -539,7 +540,7 @@
     const factorGroups = Object.entries(FACTORS).map(([factor, fields]) => ({
       factor, fields, group: factorGroup(factor, relative, target, readings, splits, priority, context),
     }));
-    const directional = ['landing', 'start', 'curve', 'repeatability', 'shape'].includes(priority.dimension);
+    const directional = ['landing', 'start', 'curve', 'shape'].includes(priority.dimension);
     const directionalIds = new Set([...relative.affected, ...relative.baseline,
       ...factorGroups.flatMap(({ group }) => [...group.affected, ...group.baseline])].map(row => row.id));
     const incompatible = directional ? rows.filter(row => directionalIds.has(row.id)

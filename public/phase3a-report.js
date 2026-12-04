@@ -23,7 +23,7 @@
     centeredness_mm: pair('Distance from face centre', '離桿面中心距離'),
     landing: pair('Landing direction', '落點方向'), shape: pair('Intended shape', '指定球形'),
     height: pair('Flight height', '彈道高度'), start: pair('Start direction', '起飛方向'),
-    curve: pair('Curvature', '彎曲'), repeatability: pair('Ball-flight repeatability', '球路重現性'),
+    curve: pair('Curvature', '彎曲'),
   };
   const officialBall = new Set(['carry', 'offline', 'launch_dir', 'apex', 'ball_speed']);
   const units = {
@@ -56,7 +56,6 @@
       }
       return pair('Make carry distance more repeatable', '提高飛行距離的穩定度');
     }
-    if (dimension === 'repeatability') return pair('Improve ball-flight repeatability', '提高球路重現性');
     if (dimension === 'shape') {
       return pair('Match your intended ' + details.target + ' more often', '提高' + shapeName(details.target, hand) + '的達成率');
     }
@@ -83,17 +82,6 @@
 
   function evidence(item, hand) {
     const { dimension, details, characteristic } = item;
-    if (dimension === 'repeatability') {
-      const { bendGap, reference, launchGap, spinGap, method, wings } = details.evidence;
-      const groups = wings.map(group => group.length).join(' and ');
-      const explanation = method === 'DIRECT_CURVE'
-        ? pair('Measured lateral curve differed by ' + format(bendGap) + ' yd.', '兩組實測側向彎曲量相差 ' + format(bendGap) + ' 碼。')
-        : pair('Start-to-landing bend estimates differed by ' + format(bendGap) + ' yd at a reference carry of '
-          + format(reference) + ' yd.', '以 ' + format(reference) + ' 碼的飛行距離為參考，兩組從起飛至落點的側向偏移估計相差 ' + format(bendGap) + ' 碼。');
-      return join([pair('Groups of ' + groups + ' shots differed by ' + format(launchGap) + '° in median start direction and '
-        + format(spinGap) + '° in median spin axis.', '兩組各有 ' + wings[0].length + ' 球與 ' + wings[1].length
-        + ' 球，起飛方向中位數相差 ' + format(launchGap) + '°，旋轉軸中位數相差 ' + format(spinGap) + '°。'), explanation]);
-    }
     if (dimension === 'shape') {
       return pair(details.matched + ' of ' + details.eligible + ' classifiable shots matched your ' + details.target
         + '. Off-goal shots: ' + shotWord(item.shotIds, false) + '.',
