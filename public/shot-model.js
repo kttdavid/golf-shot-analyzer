@@ -97,6 +97,114 @@
     return result;
   }
 
+  function describeVariation(samples, unit) {
+    const values = samples.map(sample => sample.value);
+    const { count, minimum, mean, min, max, maxDeviation } = evaluateConsistency(values);
+    const { observedRange } = evaluateConsistency(values, { method: 'TOTAL_RANGE' });
+    return { status: count >= minimum ? 'DESCRIPTIVE' : 'INSUFFICIENT_DATA', unit, count, minimum,
+      mean, min, max, maxDeviation, observedRange, samples };
+  }
+
+  function describeDirections(samples) {
+    const counts = { negative: 0, neutral: 0, positive: 0 };
+    for (const { side } of samples) counts[side < 0 ? 'negative' : side > 0 ? 'positive' : 'neutral']++;
+    return { status: samples.length >= CONSISTENCY_RULES.minimum ? 'DESCRIPTIVE' : 'INSUFFICIENT_DATA',
+      count: samples.length, minimum: CONSISTENCY_RULES.minimum, counts, samples };
+  }
+
+  // The existing CSV adapter resolves units, frames and suspect readings. Allow
+  // legacy Spin Axis for description in the app's convention when a source
+  // convention is absent; leave the stricter V2-A comparison gate in place.
+  function flightReading(row, observed, field, key) {
+    const reading = observed?.readings[key];
+    if (!Number.isFinite(row[field]) || !reading) return null;
+    if (reading.value != null) return reading;
+    const source = row.v2Csv?.readings[key];
+    return key === 'spinAxis' && reading.reported.quality === 'UNVERIFIED_CONVENTION'
+      && source && !source.convention && (!source.quality || source.quality === 'valid')
+      && (!source.sourceFrame || source.sourceFrame === 'physical')
+      && reading.reported.unit === 'deg' && Math.abs(row[field]) <= 90
+      && !row.untrusted?.includes(field) && !row.evidenceUntrusted?.includes(field) ? reading : null;
+  }
+
+  function describeFlightField(rows, observed, settings) {
+    const { field, key, unit, references, valid = () => true } = settings;
+    const samples = rows.flatMap(row => {
+      const shot = observed.get(row.id);
+      const reading = flightReading(row, shot, field, key);
+      if (!reading || !valid(row[field])) return [];
+      const context = Object.fromEntries(references.map(([name]) => [name, shot.readings[name] ?? null]));
+      return [{ shotId: row.id, value: row[field], reported: reading.reported, context }];
+    });
+    return describeVariation(samples, unit);
+  }
+
+  function describeCurve(rows, observed, lateralEvidence) {
+    const byMethod = { DIRECT_CURVE: [], BEND_PROXY: [] };
+    for (const row of rows) {
+      const shot = observed.get(row.id);
+      // Select the existing curve reading or proxy, withholding only unfit
+      // proxy inputs in this audit. The original row and official check stay intact.
+      const evidence = lateralEvidence({ ...row,
+        carry: flightReading(row, shot, 'carry', 'carry') ? row.carry : null,
+        offline: flightReading(row, shot, 'offline', 'offline') ? row.offline : null,
+        launch_dir: flightReading(row, shot, 'launch_dir', 'launchDirection') ? row.launch_dir : null,
+      });
+      if (evidence && Number.isFinite(evidence.value)) {
+        byMethod[evidence.method].push({ shotId: row.id, value: evidence.value, landingStatus: row.officialAccuracy });
+      }
+    }
+    return {
+      direction: Object.fromEntries(Object.entries(byMethod).map(([method, samples]) => [method,
+        describeDirections(samples.map(({ shotId, value }) => ({ shotId, side: Math.sign(value) })))])),
+      magnitude: Object.fromEntries(Object.entries(byMethod).map(([method, samples]) => [method,
+        describeVariation(samples.map(sample => ({ ...sample, value: Math.abs(sample.value) })), 'yd')])),
+    };
+  }
+
+  function assessBallFlight(club, observed, lateralEvidence) {
+    const { official, rows } = club;
+    const { consistency } = official;
+    const launchReferences = [['dynamicLoft', 'dyn_loft'], ['attackAngle', 'aoa'], ['strikeHeight', 'impact_height']];
+    const axisReferences = [['faceToPath', 'face_to_path'], ['spinLoft', 'spin_loft'], ['strikeOffset', 'impact_offset']];
+    const spinReferences = [['spinLoft', 'spin_loft'], ['clubSpeed', 'club_speed'], ['strikeHeight', 'impact_height']];
+    const supportingChecks = references => Object.fromEntries(references.map(([name, check]) => [name, consistency[check]]));
+    const launch = describeFlightField(rows, observed, { field: 'launch', key: 'launchAngle', unit: 'deg', references: launchReferences });
+    const axis = describeFlightField(rows, observed, { field: 'spin_axis', key: 'spinAxis', unit: 'deg', references: axisReferences });
+    const spin = describeFlightField(rows, observed, { field: 'spin', key: 'spinRate', unit: 'rpm', references: spinReferences,
+      valid: value => value >= 0 });
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const curve = describeCurve(rows, observed, lateralEvidence);
+    return {
+      club: club.club, frame: 'app_normalized',
+      directional: {
+        startLine: consistency.launch_dir,
+        curveDirection: curve.direction,
+        curveMagnitude: curve.magnitude,
+        landingDirection: { consistency: consistency.offline, accuracy: official.accuracy },
+        spinAxis: {
+          signed: axis,
+          direction: describeDirections(axis.samples.map(({ shotId }) => ({ shotId, side: byId.get(shotId).pattern.curveSide }))),
+          magnitude: describeVariation(axis.samples.map(({ shotId, value }) => ({ shotId, value: Math.abs(value) })), 'deg'),
+          supportingChecks: supportingChecks(axisReferences),
+          // Reuse the existing V2-A result. Only a comparable calculation is
+          // exposed here; modeled tilt is never a substitute for Spin Axis.
+          dPlaneComparisons: axis.samples.flatMap(({ shotId }) => {
+            const comparison = observed.get(shotId).residuals.spinAxis;
+            return comparison.status === 'COMPARABLE' ? [{ shotId, frame: 'physical', ...comparison }] : [];
+          }),
+        },
+      },
+      heightAndDistance: {
+        launchAngle: { ...launch, supportingChecks: supportingChecks(launchReferences) },
+        ballSpeed: consistency.ball_speed,
+        spinRate: { ...spin, supportingChecks: supportingChecks(spinReferences) },
+        apex: consistency.apex,
+        carryDistance: consistency.carry,
+      },
+    };
+  }
+
   const n=v=>{const x=Number(v);return v==null||v===''||!Number.isFinite(x)?null:x};
   const values=(shots,key)=>shots.map(s=>n(s[key])).filter(v=>v!=null);
   const median=a=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y),m=Math.floor(s.length/2);return s.length%2?s[m]:(s[m-1]+s[m])/2};
@@ -400,5 +508,5 @@
     return Object.freeze([...groups].map(([club,shots])=>analyzeClub(club,shots,options)));
   }
 
-  root.ShotModel=Object.freeze({GRAPH,CONSISTENCY_RULES,evaluateConsistency,heightPriorityProblem,analyzeSession,deriveShot,median,mad,notableEvents});
+  root.ShotModel=Object.freeze({GRAPH,CONSISTENCY_RULES,evaluateConsistency,assessBallFlight,heightPriorityProblem,analyzeSession,deriveShot,median,mad,notableEvents});
 })(typeof window!=='undefined'?window:globalThis);
