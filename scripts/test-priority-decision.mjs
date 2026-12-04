@@ -156,40 +156,15 @@ test("B26–B28 merge duplicate or aligned objectives and preserve unresolved al
   assert.equal(decide({ ...aligned, alignments: [{ a: "A", b: "B", sharedPossibleFactor: "clubPath" }] }).candidates.length, 2);
 });
 
-const signal = (priorityId, factor, extra = {}) => ({ priorityId, factor,
-  relevant: true, alignment: "aligned", potentialImpact: "supported", physicallyPossible: true, ...extra });
-const prefer = (a, b, preference) => ({ priorityId: "A", a, b, preference });
-
-test("B29–B30 veto conflicting focus and consolidate before enforcing the cap", () => {
+test("B29–B30 keep conflicting outcomes separate and consolidate before enforcing the cap", () => {
   const c = problem("C", major);
   const conflict = decide({ problems: [a, b], alignments: [{ a: "A", b: "B", reason: "COMMON_IMPROVEMENT_DIRECTION", conflict: true }],
-    comparisons: [compare("A", "B", 1)], factorContexts: [signal("A", "clubPath", { alignment: "conflicting" }),
-      signal("B", "clubPath", { alignment: "conflicting" })] });
+    comparisons: [compare("A", "B", 1)] });
   out(conflict, ["A", "B"]);
-  assert.ok(conflict.priorities.every(item => item.focus.impactFactors.length === 0));
+  assert.ok(conflict.priorities.every(item => !Object.hasOwn(item, "focus")));
   const consolidated = decide({ problems: [a, b, c], alignments: [{ a: "A", b: "B", reason: "SAME_PROBLEM" }],
     comparisons: [compare(groupId, "C", 1)] });
   out(consolidated, [groupId, "C"]);
-});
-
-test("B32–B36 limit supported focus preferences, retain hypotheses and keep geometry separate", () => {
-  const actual = decide({ problems: [a], factorContexts: [
-    signal("A", "faceAngle"), signal("A", "clubPath"), signal("A", "clubSpeed"), signal("A", "swingPlane"),
-    signal("A", "attackAngle", { relevant: false }), signal("A", "spinLoft"),
-  ], factorComparisons: [prefer("faceAngle", "clubPath", 1), prefer("faceAngle", "clubSpeed", 1), prefer("clubPath", "clubSpeed", 1)] });
-  const focus = actual.priorities[0].focus;
-  assert.equal(Array.from(focus.impactFactors, item => item.id).join(","), "faceAngle,clubPath");
-  assert.equal(focus.geometryFactors[0].id, "swingPlane");
-  assert.ok(focus.impactFactors.every(item => item.label === "POSSIBLE_FACTOR"));
-  assert.ok(focus.possibleFactors.some(item => item.id === "clubSpeed"));
-  assert.ok(!focus.possibleFactors.some(item => item.id === "attackAngle"));
-  const single = decide({ problems: [a], factorContexts: [signal("A", "clubPath")] }).priorities[0].focus;
-  assert.equal(single.impactFactors.length, 1);
-  const unresolved = decide({ problems: [a], factorContexts: [signal("A", "clubPath"), signal("A", "faceAngle")] }).priorities[0].focus;
-  assert.equal(unresolved.impactFactors.length, 2);
-  assert.ok(unresolved.impactFactors.every(item => item.rank === null));
-  assert.equal(unresolved.unrankedFactors.length, 2);
-  assert.equal(unresolved.possibleFactors.length, 2);
 });
 
 const reading = (value, unit, extra = {}) => ({ value, unit, provenance: "measured", independentOfInputs: true, ...extra });
@@ -197,43 +172,26 @@ const shot = (id, measurements) => ({ id, club: "7 Iron", clubId: "iron-7", club
   handedness: "right", faceReference: "local", measurements });
 const carryProblem = { id: "A", metric: "carry", direction: -1, shotIds: ["1"], referenceShotIds: ["2"] };
 
-test("B33 and B35 preserve a supported association and veto it when explicitly irrelevant", () => {
-  const shots = [shot("1", { clubSpeed: reading(90, "mph"), ballSpeed: reading(119, "mph") }),
-    shot("2", { clubSpeed: reading(95, "mph"), ballSpeed: reading(132, "mph") })];
-  const physics = { shots, problems: [{ ...carryProblem, metric: "ballSpeed" }],
-    comparisons: [{ shotId: "1", referenceId: "2", comparable: true }] };
-  const inputs = { problems: [{ ...a, domain: "distanceEfficiency" }], physics };
-  const supported = decide({ ...inputs, factorContexts: [signal("A", "clubSpeed")] }).priorities[0].focus;
-  assert.equal(supported.impactFactors.length, 1);
-  assert.equal(supported.impactFactors[0].label, "CONTRIBUTING_FACTOR");
-  const scoped = decide({ ...inputs, factorContexts: [signal("A", "clubSpeed", { relevant: false }), signal("A", "centeredness")] })
-    .priorities[0].focus;
-  assert.equal(scoped.evaluated.find(item => item.id === "clubSpeed").evidence[0].level, "COMPARISON_SUPPORTED_ASSOCIATION");
-  assert.equal(scoped.impactFactors.length, 1);
-  assert.equal(scoped.impactFactors[0].id, "centeredness");
-  assert.equal(scoped.impactFactors[0].label, "POSSIBLE_FACTOR");
-});
-
 test("B31, B37–B39 and B42 preserve eligibility and use actual physics provenance and missing geometry", () => {
   const shots = [shot("1", { carry: reading(130, "yd"), attackAngle: reading(-4, "deg"), clubPath: reading(1, "deg") }),
     shot("2", { carry: reading(160, "yd") })];
   const physics = { shots, problems: [carryProblem], comparisons: [{ shotId: "1", referenceId: "2", comparable: true }] };
-  const full = decide({ problems: [a], physics });
+  const full = decide({ problems: [a] });
+  const observed = sandbox.window.PhysicsReverseInference.analyze(physics).observations;
   const ballOnly = decide({ problems: [a], physics: { ...physics, shots: shots.map(item => shot(item.id, { carry: item.measurements.carry })) } });
   out(full, ["A"]);
   out(ballOnly, ["A"]);
-  assert.equal(full.evidence.reverse.observations[0].geometryBounds.status, "FEASIBLE");
-  assert.equal(full.evidence.reverse.observations[0].readings.swingPlane, undefined);
-  assert.equal(full.evidence.reverse.observations[0].geometryScenarios.scenarios[0].dependencies.cyclic, false);
-  assert.ok(ballOnly.priorities[0].focus.possibleFactors.length);
-  assert.equal(ballOnly.priorities[0].focus.impactFactors.length, 0);
+  assert.equal(observed[0].geometryBounds.status, "FEASIBLE");
+  assert.equal(observed[0].readings.swingPlane, undefined);
+  assert.equal(observed[0].geometryScenarios.scenarios[0].dependencies.cyclic, false);
+  assert.deepEqual(ballOnly, full);
   const circular = shot("1", { ...shots[0].measurements, clubPath: reading(1, "deg", {
     provenance: "derived_by_app", dependsOn: ["swingDirection"],
   }) });
   const linked = decide({ problems: [a], physics: { ...physics, shots: [circular, shots[1]] } });
   out(linked, ["A"]);
-  assert.equal(linked.evidence.reverse.observations[0].geometryBounds.status, "DEPENDENT_INPUTS");
-  assert.ok(linked.priorities[0].focus.possibleFactors.every(item => item.label === "POSSIBLE_FACTOR"));
+  assert.equal(sandbox.window.PhysicsReverseInference.analyze({ ...physics, shots: [circular, shots[1]] }).observations[0].geometryBounds.status, "DEPENDENT_INPUTS");
+  assert.deepEqual(linked, full);
   assert.deepEqual(full, decide({ problems: [{ ...a, shotIds: ["2", "1"], ratios: [...a.ratios].reverse() }],
     physics: { ...physics, shots: [...shots].reverse() } }));
 });
@@ -244,16 +202,16 @@ test("B40–B41 keep counterfactual outputs and incompatible references separate
     dynamicLoft: reading(10, "deg"), clubSpeed: reading(90, "mph") })];
   const scenarios = [{ id: "loft", shotIds: ["1"], model: "dPlane", change: { field: "dynamicLoft", by: 10 } }];
   const physics = { shots, problems: [carryProblem], scenarios };
-  const valid = decide({ problems: [a], physics });
-  const metrics = valid.evidence.counterfactual.scenarios[0].variants[0].shots[0].branches[0].comparisons[0].metrics;
+  const valid = sandbox.window.PhysicsCounterfactual.solve(physics);
+  const metrics = valid.scenarios[0].variants[0].shots[0].branches[0].comparisons[0].metrics;
   assert.ok(metrics.spinLoft.change > 0);
   assert.equal(metrics.carry, undefined);
   assert.equal(metrics.apex, undefined);
   const invalidShots = [shot("1", { ...shots[0].measurements, faceAngle: reading(2, "deg", { faceReference: "center" }) })];
   const invalid = decide({ problems: [a], physics: { ...physics, shots: invalidShots } });
   out(invalid, ["A"]);
-  assert.equal(invalid.evidence.counterfactual.scenarios[0].status, "CONFLICTING_FACE_REFERENCE");
-  assert.equal(invalid.priorities[0].focus.impactFactors.length, 0);
+  assert.equal(sandbox.window.PhysicsCounterfactual.solve({ ...physics, shots: invalidShots }).scenarios[0].status, "CONFLICTING_FACE_REFERENCE");
+  assert.equal(invalid.priorities[0].focus, undefined);
 });
 
 const element = () => ({
@@ -265,9 +223,10 @@ Object.assign(sandbox, {
   localStorage: { getItem() { return null; }, setItem() {} },
 });
 sandbox.window.addEventListener = () => {};
-for (const script of ["shot-model", "phase3a", "phase3b", "app"]) {
+for (const script of ["shot-model", "phase3a", "priority-benefits", "app"]) {
   runInNewContext(await readFile(new URL("../public/" + script + ".js", import.meta.url), "utf8"), sandbox);
 }
+runInNewContext(await readFile(new URL("./fixtures/legacy-phase3b.js", import.meta.url), "utf8"), sandbox);
 const fromCsv = runInNewContext(`(csv, options) => {
   level = options.level ?? 'mid'; hand = options.hand ?? 'right'; club = null;
   shape = options.shape ?? null; traj = options.height ?? null; mode = shape || traj ? 'specific' : 'normal';
@@ -276,15 +235,20 @@ const fromCsv = runInNewContext(`(csv, options) => {
   const clubs = outcomeInputs(), decision = window.Phase3A.assess(clubs, outcomeSettings());
   const settings = { carryFraction: CONSISTENCY_RULES.carryFraction, landingFraction: ACCURACY_LIMITS.landingFraction,
     intent: { shape, height: { low: 'low', mid: 'medium', high: 'high' }[traj] } };
-  const phase3bContexts = clubs.map(({ official, rows }) => ({
-    club: official.club, clubClass: cat(official.club), wedge: radCat(official.club) === 'wedge',
-    flightLimits: window.Phase3A.V1, lateralEvidence: window.Phase3A.lateralEvidence,
-    startBoundary: PATTERN_LIMITS.startDegrees, curveBoundary: PATTERN_LIMITS.spinAxisDegrees,
-    landingFraction: ACCURACY_LIMITS.landingFraction, strikeZone: strikeZone(official.club),
-    evaluateConsistency, consistency: official.consistency, radiusReference: RADREF[radCat(official.club)], rows,
-  }));
+  const contexts = options.skipComparisons ? [] : benefitContexts(clubs);
+  if (options.compareBenefits) {
+    const input = { ...decision, priorities: decision.observations.filter(item => item.eligibleForPriority) };
+    const legacyContexts = contexts.map(context => ({ ...context, radiusReference: RADREF[radCat(context.club)] }));
+    const legacy = window.Phase3B.evaluate(input, legacyContexts);
+    const expected = Object.fromEntries(Object.entries(legacy).map(([id, item]) => [id, item.recommendations
+      .filter(rec => rec.kind === 'COMPARISON_SUPPORTED' && !rec.provisional
+        && ['INCREASE', 'DECREASE'].includes(rec.direction) && item.supported.includes(rec.factor) && !item.incompatibleLaunch.length)
+      .map(rec => ({ factor: rec.factor, direction: rec.direction,
+        affectedId: rec.example.affectedId, baselineId: rec.example.baselineId }))]));
+    return { expected, actual: window.PriorityBenefits.evaluate(input, contexts) };
+  }
   return window.PrioritySession.decideSession({ clubs, decision, settings, handedness: hand, clubCategoryFor: radCat,
-    phase3bContexts: options.skipTechnical ? [] : phase3bContexts });
+    benefitContexts: contexts });
 }`, sandbox);
 const csv = shots => {
   const keys = [...new Set(shots.flatMap(Object.keys))];
@@ -381,35 +345,21 @@ test("B49 preserves categorical mismatch, formal findings and independently obse
   out(height, []);
 });
 
-test("B47 derives two unranked impact factors from real Phase 3B associations without an invented intervention", () => {
-  // Keep the existing paired delivery changes, with two severe Carry misses
-  // under the official mean-band ratio instead of only one.
-  const result = fromCsv(csv(driverContact(true).rows.map((row, i) => i === 9 ? { ...row, carry: 215 } : row)), { level: "low" });
-  const carry = result.priorities.find(item => item.domain === "carryConsistency");
-  assert.deepEqual(Array.from(carry.focus.impactFactors, item => item.id).sort(), ["centeredness", "clubSpeed"]);
-  assert.ok(carry.focus.impactFactors.every(item => item.rank === null && item.label === "CONTRIBUTING_FACTOR"));
-  assert.equal(carry.focus.unrankedFactors.length, 2);
-  assert.equal(result.interventionReferences.length, 0);
-  const height = fromCsv(csv(ironLow("E3")), { height: "mid" });
-  assert.ok(height.technicalAssessments["7 Iron:height"].geometry.some(clue => clue.field === "low_point"));
-});
-
-test("B47 uses the observed matched peer for a bounded counterfactual and preserves the unresolved Height goal", () => {
-  const rows = ironLow("E3").map((row, i) => ({
+test("ranking-only comparisons match the old directional benefit input", () => {
+  const height = ironLow("E3").map((row, i) => ({
     ...row, ...arcGeometry(-3.4, 0.1), carry: 158 + i * 0.4, dynamic_loft_deg: i < 8 ? 16 : 24.8,
     launch_angle_deg: i < 8 ? 12 : 18.7, height_ft: i < 8 ? 58 + i % 3 : 89 + i % 2,
   }));
-  const result = fromCsv(csv(rows), { height: "mid" });
-  const reference = result.interventionReferences[0];
-  assert.equal(reference.change.field, "dynamicLoft");
-  assert.equal(reference.change.to, 24.8);
-  assert.ok(["9", "10"].includes(reference.referenceId.split("|")[0]));
-  const model = result.evidence.counterfactual.scenarios.find(item => item.id === reference.id);
-  const outputs = model.variants[0].shots[0].branches[0].hypothetical.solutions[0].values;
-  assert.ok(Number.isFinite(outputs.spinLoft));
-  assert.equal(outputs.apex, undefined);
-  assert.equal(outputs.carry, undefined);
+  for (const [rows, options] of [[height, { height: "mid" }], [height.toReversed(), { height: "mid" }],
+    [driverContact(true).rows, { level: "low" }], [auditShots, { shape: "Straight" }]]) {
+    const { expected, actual } = fromCsv(csv(rows), { ...options, compareBenefits: true });
+    assert.deepEqual(actual, expected);
+    if (options.height) assert.ok(actual["7 Iron:height"].some(row => row.factor === "dyn_loft" && row.direction === "INCREASE"));
+  }
+  const result = fromCsv(csv(height), { height: "mid" });
   assert.ok(result.unresolvedAssessments.some(item => item.domain === "trajectoryHeight"));
+  assert.equal(result.technicalAssessments, undefined);
+  assert.equal(result.interventionReferences, undefined);
 });
 
 const projectionConvention = "target_forward_projection_positive_after_impact";
@@ -428,9 +378,9 @@ test("CSV adapter preserves complete geometry, physical left-handed readings, un
     smash_factor: 1.45, smash_factor_source: "calculated_by_device", impact_offset_mm: 2, impact_height_mm: -3,
     low_point_distance_convention: projectionConvention, phase, phase_convention: phaseConvention,
   }));
-  const result = fromCsv(csv(complete), { hand: "left", skipTechnical: true });
+  const result = fromCsv(csv(complete), { hand: "left", skipComparisons: true });
   const input = result.physicsInputs.find(shot => shot.id.startsWith("1|"));
-  const observation = result.evidence.reverse.observations.find(shot => shot.shotId === input.id);
+  const observation = result.measurements.find(shot => shot.shotId === input.id);
   assert.equal(input.handedness, "left");
   assert.equal(input.clubCategory, "mid");
   assert.equal(input.clubFamily, "iron");
@@ -457,8 +407,8 @@ test("CSV adapter preserves complete geometry, physical left-handed readings, un
 test("CSV adapter preserves unknown conventions as reported and never invents missing geometry", () => {
   const sparse = auditShots.map(row => ({ ...row, club: "Driver", attack_angle_deg: 2, club_path_deg: 1,
     face_angle_deg: 1, dynamic_loft_deg: 12, spin_axis: 2, low_point_distance_cm: "5A", phase: 4 }));
-  const result = fromCsv(csv(sparse), { skipTechnical: true });
-  const first = result.evidence.reverse.observations.find(row => row.shotId.startsWith("1|"));
+  const result = fromCsv(csv(sparse), { skipComparisons: true });
+  const first = result.measurements.find(row => row.shotId.startsWith("1|"));
   const readings = first.readings;
   assert.equal(first.assumptions.clubFamily, "wood");
   assert.equal(first.approvedReferences.category, "drv");
@@ -477,80 +427,16 @@ test("CSV adapter preserves unknown conventions as reported and never invents mi
   assert.equal(readings.spinLoft.reported.convention, "vertical_loft_minus_attack");
   assert.equal(readings.faceToPath.reported.provenance, "derived_by_app");
   assert.equal(readings.smashFactor.reported.provenance, "derived_by_app");
-  const wedge = fromCsv(csv(sparse.map(row => ({ ...row, club: "PW" }))), { skipTechnical: true });
+  const wedge = fromCsv(csv(sparse.map(row => ({ ...row, club: "PW" }))), { skipComparisons: true });
   assert.equal(wedge.physicsInputs[0].clubCategory, "wedge");
   assert.equal(wedge.physicsInputs[0].clubFamily, "wedge");
-});
-
-test("CSV to focus uses independent V2-A relevance and competing constrained geometry without Phase 3B attribution", () => {
-  const input = auditShots.map((row, i) => ({
-    ...row, ball_speed: i < 5 ? 100 + i / 10 : 120 + i / 10, club_speed: i < 5 ? 74 : 88,
-    attack_angle_deg: -4, club_path_deg: 1, swing_plane_deg: 60,
-    carry_source: "measured", carry_independent_of_inputs: "true",
-    ball_speed_provenance: "measured", ball_speed_independent_of_inputs: "true",
-    club_speed_provenance: "measured", club_speed_independent_of_inputs: "true",
-  }));
-  const result = fromCsv(csv(input), { skipTechnical: true });
-  const carry = result.priorities.find(priority => priority.domain === "carryConsistency");
-  assert.deepEqual(Object.keys(result.technicalAssessments), []);
-  const speed = carry.focus.evidenceLedPossibleFactors.find(item => item.id === "clubSpeed");
-  assert.equal(speed.label, "POSSIBLE_FACTOR");
-  assert.equal(speed.physics.dataSupported, true);
-  assert.ok(speed.physics.observations.some(item => item.status === "DATA_SUPPORTED_RELEVANCE" && item.referenceId));
-  assert.equal(carry.focus.primaryFactor, null);
-  assert.equal(carry.focus.contributingFactors.length, 0);
-  assert.equal(carry.focus.impactFactors.length, 0);
-  assert.ok(carry.focus.possibleFactors.some(item => item.id === "centeredness"));
-  assert.ok(carry.focus.launchEvidence.find(item => item.id === "ballSpeed").dataSupported);
-  const direction = carry.focus.geometryFactors.find(item => item.id === "swingDirection");
-  assert.ok(direction.physics.conditional.some(item => item.method === "inferSwingDirection" && item.alternatives.length === 1));
-  assert.equal(result.evidence.reverse.observations[0].readings.swingDirection, undefined);
-});
-
-test("CSV to focus retains competing inverse branches when Phase 3B cannot support an association", () => {
-  const spinLoft = Math.acos(Math.cos(10 * Math.PI / 180) * Math.cos(2 * Math.PI / 180)) * 180 / Math.PI;
-  const input = auditShots.map((row, i) => {
-    const { club_speed, ...withoutClubSpeed } = row;
-    return { ...withoutClubSpeed, ball_speed: i < 5 ? 100 + i / 10 : 120 + i / 10,
-      attack_angle_deg: 0, club_path_deg: 0, dynamic_loft_deg: 10, face_reference: "local",
-      spin_loft: spinLoft, spin_loft_provenance: "measured", spin_loft_independent_of_inputs: "true",
-      spin_loft_convention: "angle_between_delivery_vectors",
-      carry_source: "measured", carry_independent_of_inputs: "true",
-      ball_speed_provenance: "measured", ball_speed_independent_of_inputs: "true",
-    };
-  });
-  const result = fromCsv(csv(input), {});
-  assert.equal(result.technicalAssessments["7 Iron:carry"].supported.length, 0);
-  const carry = result.priorities.find(priority => priority.domain === "carryConsistency");
-  const face = carry.focus.evidenceLedPossibleFactors.find(item => item.id === "faceAngle");
-  const alternative = face.physics.conditional.find(item => item.method === "inverse3DSpinLoft");
-  assert.equal(face.label, "POSSIBLE_FACTOR");
-  assert.equal(alternative.status, "MULTIPLE_SOLUTIONS");
-  approx(alternative.alternatives[0].value, -2);
-  approx(alternative.alternatives[1].value, 2);
-  assert.equal(carry.focus.primaryFactor, null);
-  assert.equal(carry.focus.contributingFactors.length, 0);
-  assert.equal(result.evidence.reverse.observations[0].readings.faceAngle, undefined);
-});
-
-test("A V2-A direct comparison can contribute without Phase 3B and an unsupported possibility remains separate", () => {
-  const shots = [shot("1", { clubSpeed: reading(90, "mph"), ballSpeed: reading(119, "mph") }),
-    shot("2", { clubSpeed: reading(95, "mph"), ballSpeed: reading(132, "mph") })];
-  const result = decide({ problems: [{ ...a, domain: "distanceEfficiency" }],
-    physics: { shots, problems: [{ ...carryProblem, metric: "ballSpeed" }],
-      comparisons: [{ shotId: "1", referenceId: "2", comparable: true }] } });
-  const focus = result.priorities[0].focus;
-  assert.equal(focus.primaryFactor, null);
-  assert.equal(focus.contributingFactors[0].id, "clubSpeed");
-  assert.equal(focus.impactFactors[0].label, "CONTRIBUTING_FACTOR");
-  assert.ok(focus.possibleFactors.some(item => item.id === "centeredness"));
 });
 
 test("Conflicting duplicate CSV provenance is retained without lending independent support", () => {
   const first = { ...auditShots[0], shot: 100, spin_axis: 7, spin_axis_provenance: "measured",
     spin_axis_independent_of_inputs: "yes", spin_axis_convention: "dplane_tilt" };
   const duplicate = { ...first, shot: 101, spin_axis_provenance: "calculated_by_device" };
-  const result = fromCsv(csv([...auditShots, first, duplicate]), { skipTechnical: true });
+  const result = fromCsv(csv([...auditShots, first, duplicate]), { skipComparisons: true });
   const input = result.physicsInputs.find(shot => shot.id.startsWith("100|")).measurements.spinAxis;
   assert.equal(input.quality, "CONFLICTING_DUPLICATE_METADATA");
   assert.equal(input.independentOfInputs, false);

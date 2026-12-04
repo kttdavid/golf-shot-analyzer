@@ -4,10 +4,6 @@
   const sorted = values => [...new Set(values)].sort();
   const mean = values => [...values].sort((a, b) => a - b).reduce((sum, value) => sum + value / values.length, 0);
   const trusted = (row, field) => finite(row[field]) && !row.untrusted?.includes(field) && !row.evidenceUntrusted?.includes(field);
-  const factors = { contact: 'centeredness', face_angle: 'faceAngle', path: 'clubPath',
-    aoa: 'attackAngle', dyn_loft: 'dynamicLoft', club_speed: 'clubSpeed' };
-  const geometry = { low_point: 'lowPointDistance', swing_dir: 'swingDirection',
-    swing_plane: 'swingPlane', swing_radius: 'swingRadius' };
   const dimensions = { carry: 'carryConsistency', landing: 'landingAccuracy', repeatability: 'ballFlightRepeatability',
     start: 'shotIntentionMismatch', curve: 'shotIntentionMismatch', shape: 'shotIntentionMismatch', height: 'trajectoryHeight' };
   const precedence = ['CONSISTENCY_PROBLEM', 'PATTERN_PROBLEM'];
@@ -83,7 +79,7 @@
   }
 
   function assessmentInputs(clubs, decision, settings) {
-    const problems = [], assessmentCoverage = [], directions = [];
+    const problems = [], assessmentCoverage = [];
     const observations = decision.observations ?? [];
     for (const { club, rows, official } of clubs) {
       const assessedClub = decision.clubs.find(group => group.club === club)?.assessments ?? {};
@@ -109,14 +105,6 @@
             scope: JSON.stringify([club, identities]), metric: dimension, entries: series.entries };
           problems.push({ ...common, established: true, impactEstablished: true, minimum: series.minimum, shotIds,
             ratios: series.entries.map(({ shotId, ratio }) => ({ shotId, ratio })), impactProxy });
-          for (const direction of [-1, 1]) {
-            const ids = affected.filter(row => Math.sign(row.signed) === direction).map(row => row.shotId);
-            if (!ids.length) continue;
-            // Use existing outcome-specific peer IDs without asserting experimental control.
-            const referenceShotIds = (observation?.details.baselineIds?.length ? observation.details.baselineIds
-              : series.entries.filter(row => row.ratio <= 1).map(row => row.shotId)).filter(id => !shotIds.includes(id));
-            directions.push({ id, metric: dimension === 'carry' ? 'carry' : 'offline', direction, shotIds: ids, referenceShotIds });
-          }
           continue;
         }
         if (!assessment || assessment.status === 'not_requested') continue;
@@ -141,93 +129,35 @@
         }
       }
     }
-    return { problems, assessmentCoverage, directions, alignments: alignObservations(observations) };
-  }
-
-  function interpreted(technical, problems) {
-    const factorContexts = [], scenarios = [], linked = [];
-    for (const problem of problems) {
-      const item = technical[problem.id];
-      if (!item) continue;
-      const selected = (item.recommendations ?? []).filter(rec => rec.kind === 'COMPARISON_SUPPORTED' && !rec.provisional);
-      for (const candidate of item.factors ?? []) {
-        const { factor } = candidate;
-        const id = factors[factor];
-        const recommendation = selected.find(rec => rec.factor === factor);
-        const associated = item.supported?.includes(factor) && !candidate.opposed;
-        if (!id || (!associated && !candidate.opposed)) continue;
-        const relevant = associated && !item.incompatibleLaunch?.length;
-        const directions = recommendation?.example?.readings?.flatMap(reading =>
-          recommendation.references?.some(ref => ref.field === reading.field) && finite(reading.baseline) && finite(reading.affected)
-            ? [{ field: reading.field, sign: Math.sign(reading.baseline - reading.affected) }] : []) ?? [];
-        factorContexts.push({ priorityId: problem.id, factor: id, physicallyPossible: true, relevant, directions,
-          alignment: candidate.opposed ? 'conflicting' : recommendation ? 'aligned' : 'unresolved',
-          potentialImpact: recommendation ? 'supported' : 'unresolved',
-          associationSupported: relevant, isolated: relevant && item.primary?.factor === factor,
-          source: 'PHASE_3B', evidence: candidate });
-        if (!relevant || !recommendation) continue;
-        linked.push({ problem, recommendation });
-        if (recommendation.direction === 'STABILIZE') continue;
-        const { example, references } = recommendation;
-        if (candidate.method !== 'RELATIVE' || !problem.shotIds.includes(example?.affectedId)
-          || !example?.baselineId || problem.shotIds.includes(example.baselineId)) continue;
-        const bound = references?.find(value => factors[value.field] === id);
-        const reading = example.readings?.find(value => factors[value.field] === id);
-        if (!bound || !finite(reading?.baseline) || reading.baseline < bound.min || reading.baseline > bound.max) continue;
-        const model = id === 'clubSpeed' ? 'clubheadVelocity' : id === 'centeredness' ? null : 'dPlane';
-        if (!model) continue;
-        scenarios.push({ id: [problem.id, id].join(':'), model, shotIds: [example.affectedId],
-          change: { field: id, to: reading.baseline }, referenceId: example.baselineId,
-          source: 'PHASE_3B_MATCHED_PEER' });
-      }
-      for (const clue of item.geometry ?? []) {
-        if (geometry[clue.field]) factorContexts.push({ priorityId: problem.id, factor: geometry[clue.field],
-          relevant: true, physicallyPossible: true, associationSupported: true, source: 'PHASE_3B_GEOMETRY', evidence: clue });
-      }
-    }
-    return { factorContexts, scenarios, linked };
+    return { problems, assessmentCoverage, alignments: alignObservations(observations) };
   }
 
   function supportedBenefits(problems, links) {
-    // A shared, corroborated direction and the same recorded comparison can
-    // connect benefits. A shared factor name alone does not establish alignment.
-    const comparisonKey = rec => JSON.stringify([rec.example?.affectedId, rec.example?.baselineId]);
-    const measurable = rec => ['INCREASE', 'DECREASE'].includes(rec.direction);
+    const comparisonKey = link => JSON.stringify([link.affectedId, link.baselineId]);
     return problems.map(problem => {
-      const own = links.filter(link => link.problem === problem && measurable(link.recommendation));
-      const benefits = sorted(own.flatMap(({ recommendation: a }) => links.flatMap(({ problem: other, recommendation: b }) => {
-        if (other.id === problem.id || other.domain === problem.domain || a.direction !== b.direction || a.factor !== b.factor
-          || !a.example?.affectedId || !a.example?.baselineId || comparisonKey(a) !== comparisonKey(b)) return [];
-        return [other.id];
+      const benefits = sorted((links[problem.id] ?? []).flatMap(a => problems.flatMap(other => {
+        if (other.id === problem.id || other.domain === problem.domain || !a.affectedId || !a.baselineId) return [];
+        return (links[other.id] ?? []).some(b => a.direction === b.direction && a.factor === b.factor
+          && comparisonKey(a) === comparisonKey(b)) ? [other.id] : [];
       })));
       return { ...problem, benefits };
     });
   }
 
-  function decideSession({ clubs, decision, settings, handedness, phase3bContexts = [], clubCategoryFor, physics, ...options }) {
+  function decideSession({ clubs, decision, settings, handedness, benefitContexts = [], clubCategoryFor, ...options }) {
     const input = assessmentInputs(clubs, decision, settings);
-    const technical = phase3bContexts?.length ? window.Phase3B.evaluate({
-      ...decision, priorities: decision.observations.filter(item => item.eligibleForPriority),
-    }, phase3bContexts) : {};
-    const evidence = interpreted(technical, input.problems);
-    const mirror = handedness === 'left' ? -1 : 1;
-    const shots = physics?.shots ?? (['left', 'right'].includes(handedness) ? window.PriorityCsv.physicsShots(clubs, handedness, phase3bContexts, clubCategoryFor) : []);
-    const shotIds = new Set(shots.map(shot => shot.id));
-    // Existing recommendations in app-normalized yaw are converted exactly once.
-    const yaw = new Set(['faceAngle', 'clubPath']);
-    const scenarios = evidence.scenarios.filter(scenario => shotIds.has(scenario.referenceId) && shotIds.has(scenario.shotIds[0]))
-      .map(scenario => ({ ...scenario, change: { ...scenario.change,
-        to: yaw.has(scenario.change.field) ? mirror * scenario.change.to : scenario.change.to } }));
-    const result = window.PriorityDecision.decide({ ...options, ...input, problems: supportedBenefits(input.problems, evidence.linked),
+    const links = benefitContexts.length && new Set(input.problems.map(problem => problem.domain)).size > 1
+      ? window.PriorityBenefits.evaluate({ ...decision,
+        priorities: decision.observations.filter(item => item.eligibleForPriority && input.problems.some(problem => problem.id === item.id)),
+      }, benefitContexts) : {};
+    const result = window.PriorityDecision.decide({ ...options, ...input, problems: supportedBenefits(input.problems, links),
       intention: settings.intent?.shape || settings.intent?.height ? { mode: 'explicit' } : { mode: 'normal' },
       alignments: [...input.alignments, ...(options.alignments ?? [])],
-      factorContexts: [...evidence.factorContexts, ...(options.factorContexts ?? [])],
-      physics: shots.length ? { ...physics, shots,
-        problems: physics?.problems ?? input.directions.map(problem => ({ ...problem,
-          direction: problem.metric === 'offline' ? mirror * problem.direction : problem.direction })),
-        scenarios: [...scenarios, ...(physics?.scenarios ?? [])],
-      } : undefined });
-    return { ...result, physicsInputs: shots, formalFindings: decision.findings, technicalAssessments: technical, interventionReferences: scenarios };
+    });
+    const shots = ['left', 'right'].includes(handedness)
+      ? window.PriorityCsv.physicsShots(clubs, handedness, benefitContexts, clubCategoryFor) : [];
+    const measurements = shots.length ? window.PhysicsReverseInference.analyze({ shots }).observations : [];
+    return { ...result, physicsInputs: shots, formalFindings: decision.findings, measurements };
   }
 
   window.PrioritySession = Object.freeze({ decideSession });

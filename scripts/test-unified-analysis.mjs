@@ -109,7 +109,7 @@ test("application CSV entry uses official checks, V2-B ranking and V2-A measurem
   assert.match(model.clubs[0].strengths[0].en, /Flight height/);
   assert.match(model.clubs[0].strengths[0].zh, /彈道高度/);
   const first = model.audit.decision.physicsInputs[0];
-  const observed = model.audit.decision.evidence.reverse.observations.find(shot => shot.shotId === first.id);
+  const observed = model.audit.decision.measurements.find(shot => shot.shotId === first.id);
   assert.equal(first.clubCategory, "mid");
   assert.equal(first.clubFamily, "iron");
   assert.equal(first.faceReference, "local");
@@ -153,35 +153,31 @@ test("missing data remains missing and does not suppress a material carry priori
   assert.equal(decision.detections.find(item => item.domain === "carryConsistency").materiality.evaluable, 10);
   assert.ok(model.unresolvedAssessments.some(item => item.domain === "landingAccuracy"));
   assert.equal(model.priorities.length, 1);
-  assert.equal(model.priorities[0].primaryFactor, null);
-  assert.ok(model.priorities[0].possibleFactors.length > 0);
+  assert.equal(model.priorities[0].primaryFactor, undefined);
+  assert.equal(model.priorities[0].possibleFactors, undefined);
   assert.equal(decision.physicsInputs[0].clubCategory, "wedge");
-  const observed = decision.evidence.reverse.observations[0];
+  const observed = decision.measurements[0];
   assert.equal(observed.readings.swingDirection, undefined);
   assert.equal(observed.geometryBounds.status, "FEASIBLE");
 });
 
-test("isolated attribution and unranked contributing factors retain the V2-B classification", () => {
+test("removing technical diagnosis leaves a selected outcome with the same measured priority", () => {
   const app = browser({ level: "low" });
-  const run = slower => app.analyze(toCsv(driverContact(slower).rows
-    .map((row, i) => i === 9 ? { ...row, carry: 215 } : row)));
-  const isolated = run(false);
-  const priority = isolated.priorities.find(item => item.id === "Driver:carry");
-  assert.equal(priority.primaryFactor.id, "centeredness");
-  assert.equal(priority.primaryFactor.label, "PRIMARY_FACTOR");
-  assert.ok(isolated.cards.find(item => item.id === priority.id).player.recommendations.some(item =>
-    item.direction.en === "Improve strike location consistency"));
-
-  const competing = run(true);
-  const carry = competing.priorities.find(item => item.id === "Driver:carry");
-  assert.equal(carry.primaryFactor, null);
-  assert.deepEqual(carry.selectedFactors.map(item => item.id).sort(), ["centeredness", "clubSpeed"]);
-  assert.ok(carry.selectedFactors.every(item => item.rank === null && item.label === "CONTRIBUTING_FACTOR"));
-  assert.ok(carry.contributingFactors.every(item => item.evidence.sources.includes("PHASE_3B")));
-  const card = competing.cards.find(item => item.id === carry.id);
-  assert.equal(card.impact.en, "Primary Impact Factor: Not Determined");
-  assert.equal(card.impact.zh, "主要影響因素：尚未確定");
-  assert.equal(card.player.caveat, null);
+  for (const slower of [false, true]) {
+    const rows = driverContact(slower).rows.map((row, i) => i === 9 ? { ...row, carry: 215 } : row);
+    const model = app.analyze(toCsv(rows));
+    const priority = model.priorities.find(item => item.id === "Driver:carry");
+    assert.ok(priority);
+    assert.ok(priority.outcomes.some(outcome => outcome.values.current.en && outcome.values.goal.zh));
+    for (const item of [priority, model.audit.decision.priorities.find(row => row.id === priority.id),
+      model.cards.find(row => row.id === priority.id)]) {
+      for (const field of ["focus", "primaryFactor", "possibleFactors", "contributingFactors", "selectedFactors", "relatedGeometry", "player"]) {
+        assert.equal(item[field], undefined, field);
+      }
+    }
+    assert.equal(app.context.window.Phase3B, undefined);
+    assert.equal(model.audit.decision.technicalAssessments, undefined);
+  }
 });
 
 test("both handednesses keep physical signs, display the actual miss side and retain the same ranking", () => {
@@ -193,8 +189,8 @@ test("both handednesses keep physical signs, display the actual miss side and re
     ...row, offline: -row.offline, club_path_deg: -row.club_path_deg, face_angle_deg: -row.face_angle_deg,
   }))));
   assert.equal(right.audit.decision.physicsInputs[0].clubCategory, "hyb");
-  assert.equal(left.audit.decision.evidence.reverse.observations[0].readings.clubPath.value, -1);
-  assert.equal(right.audit.decision.evidence.reverse.observations[0].readings.clubPath.value, 1);
+  assert.equal(left.audit.decision.measurements[0].readings.clubPath.value, -1);
+  assert.equal(right.audit.decision.measurements[0].readings.clubPath.value, 1);
   assert.deepEqual(left.priorities.map(({ id, rank, level }) => [id, rank, level]),
     right.priorities.map(({ id, rank, level }) => [id, rank, level]));
   assert.match(left.priorities.find(item => item.id.endsWith(":landing")).title.en, /left-side/);
@@ -392,42 +388,32 @@ test("landing overview and recap distinguish session accuracy from the per-shot 
   assert.match(boundaryValues.note.en, /^Meets/);
 });
 
-test("technical cards use factor-specific readings and retain uncertainty about co-changing factors", () => {
+test("technical and next-session sections retain the selected outcome and bilingual evidence", () => {
   const { context, document, analyze } = browser({ level: "low" });
   const rows = driverContact(true).rows.map((row, index) => index === 9 ? { ...row, carry: 215 } : row);
-  const model = analyze(toCsv(rows));
-  const carry = model.priorities.find(item => item.id === "Driver:carry");
-  assert.equal(carry.primaryFactor, null);
-  assert.ok(carry.chosen.some(factor => factor.id === "clubSpeed"
-    && factor.readings.some(reading => reading.spreadRelevant && !reading.positionRelevant)));
-  assert.ok(carry.factorUncertainty.en.includes("each contributed") || carry.factorUncertainty.en.includes("relative effects"));
-  // An imported formal label for the outcome must not hide a specific factor's measured consistency.
-  context.report = model;
-  vm.runInContext("report.priorities[0].technicalTypes = ['PATTERN_PROBLEM']; drawAnalysis(report)", context);
-  const technical = document.getElementById("bridge").innerHTML;
-  assert.match(technical, /Primary Impact Factor: Not Determined/);
-  assert.match(technical, /Contributing/);
-  assert.match(technical, /Club speed[\s\S]*Your consistency/);
-  assert.match(technical, /each contributed|relative effects/);
-  assert.match(document.getElementById("recap").innerHTML, /Focus on[\s\S]*Club speed[\s\S]*Your consistency/);
+  analyze(toCsv(rows));
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  const sections = ["weak", "bridge", "recap"].map(id => document.getElementById(id).innerHTML);
+  for (const content of sections) {
+    assert.match(content, /data-priority-id="Driver:carry"/);
+    assert.doesNotMatch(content, /Primary Impact Factor|Contributing Factor|Possible Factor|Investigate|Not Determined|主要影響因素/);
+  }
+  assert.match(sections[1], /Observed performance[\s\S]*實測表現[\s\S]*carry tolerance[\s\S]*飛行距離/);
+  assert.match(sections[2], /Current performance[\s\S]*Your goal/);
 });
 
-test("recorded swing geometry renders measured comparisons, the approved reference and consistency", () => {
+test("recorded swing geometry remains a measurement without a technical recommendation", () => {
   const { context, document, analyze } = browser({ level: "low" });
   const rows = ironLow("E3").map((row, index) => ({
     ...row, carry: index === 8 ? 131 : index === 9 ? 129 : row.carry,
     low_point_distance_convention: "target_forward_projection_positive_after_impact",
   }));
   const model = analyze(toCsv(rows));
-  const priority = model.priorities.find(item => item.id === "7 Iron:carry");
-  const lowPoint = priority?.relatedGeometry.find(item => item.id === "lowPointDistance");
-  assert.ok(lowPoint?.measured.length, JSON.stringify(priority?.relatedGeometry));
-  assert.ok(lowPoint.readings.some(reading => reading.average && reading.reference && reading.consistency && reading.goal));
+  const observation = model.audit.decision.measurements.find(row => row.shotId.startsWith(rows[0].shot + "|"));
+  assert.equal(observation.readings.lowPointDistance.value, rows[0].low_point_distance_in);
   vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
-  const technical = document.getElementById("bridge").innerHTML;
-  assert.match(technical, /Related swing geometry[\s\S]*Low point distance[\s\S]*Recorded session values/);
-  assert.match(technical, /Club reference[\s\S]*Your consistency[\s\S]*Low point distance and attack angle differed/);
-  assert.match(technical, /A 級|B 級/);
+  assert.match(document.getElementById("measurement-cards").innerHTML, /Swing geometry measurements[\s\S]*Low point distance/);
+  assert.doesNotMatch(document.getElementById("bridge").innerHTML, /Related swing geometry|Low point distance/);
 });
 
 test("coverage counts reported, usable, derived and withheld readings from the existing evidence pipeline", () => {

@@ -119,22 +119,13 @@ def run(browser, rows, name, mobile=False, zh=False, tie_clubs=()):
         page.locator("#disp circle[tabindex='0']").first.focus()
         page.keyboard.press("Enter")
         expect(page.locator("#dtip")).to_contain_text("Shot 1")
-    if name.startswith("possible"):
-        expect(page.locator("#recap")).to_contain_text("Investigate")
-        expect(page.locator("#bridge")).to_contain_text("Not Determined")
-    if name == "impact-evidence":
-        expect(page.locator("#bridge")).to_contain_text("Primary Impact Factor: Centeredness of contact")
-        expect(page.locator("#recap")).to_contain_text("Focus on")
-        expect(page.locator("#recap")).to_contain_text("Improve strike location consistency")
+    if name in ("possible-mobile", "impact-evidence", "geometry-zh", "pattern"):
+        expect(page.locator("#bridge")).to_contain_text("實測表現" if zh else "Observed performance")
+        for section in ("bridge", "recap"):
+            for label in ("Primary Impact Factor", "Not Determined", "Investigate", "主要影響因素"):
+                expect(page.locator("#"+section)).not_to_contain_text(label)
     if name == "pattern":
         expect(page.locator("#bridge")).to_contain_text("Repeated pattern · Consistency problem")
-    if name == "geometry-zh":
-        geometry = page.locator("#bridge .technical-factor").filter(has_text="本次記錄的讀值").first
-        expect(geometry).to_be_visible()
-        expect(geometry).to_contain_text("球桿參考")
-        expect(geometry).to_contain_text("你的穩定度")
-        expect(geometry).to_contain_text("實測對照")
-        expect(page.locator("#bridge")).to_contain_text("最低點距離和入射角都有差異")
     if name == "missing-mobile":
         assert page.locator("#disp circle").count()==0
         expect(page.locator("#landing-assessment")).to_contain_text("Not enough readings")
@@ -162,10 +153,8 @@ def run(browser, rows, name, mobile=False, zh=False, tie_clubs=()):
         expect(page.locator("#dtip")).to_contain_text("飛行")
         expect(page.locator("#other-measurements")).to_contain_text("擊球點與速度")
         expect(page.locator("#glossary")).to_contain_text("了解你的高爾夫數據")
-    if name == "possible-mobile":
-        page.get_by_text("Other factors and alternatives", exact=True).first.click()
-        page.get_by_text("Conditional model evidence", exact=True).first.click()
-        expect(page.locator("#bridge")).to_contain_text("values are unmeasured and remain hypotheses")
+    if name == "geometry-zh":
+        expect(page.locator("#measurement-cards")).to_contain_text("最低點位置")
     assert page.locator("body").evaluate("el=>el.scrollWidth<=innerWidth+1")
     assert not errors, errors
     assert all(url.startswith(origin+"/") for url in requests), requests

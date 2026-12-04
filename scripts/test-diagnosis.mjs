@@ -8,6 +8,7 @@ const csv = await readFile(new URL("../9-iron-11-shots.csv", import.meta.url), "
 const uploadedShotCsv = await readFile(new URL("../shot-data-10-shots.csv", import.meta.url), "utf8");
 const shotModel = await readFile(new URL("../public/shot-model.js", import.meta.url), "utf8");
 const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
+const legacyApp = await readFile(new URL("./fixtures/legacy-app-report.js", import.meta.url), "utf8");
 const i18n = await readFile(new URL("../public/i18n.js", import.meta.url), "utf8");
 assert.ok(app, "app script found");
 
@@ -35,11 +36,13 @@ context.window.window = context.window;
 vm.createContext(context);
 vm.runInContext(i18n, context);
 vm.runInContext(shotModel, context);
-for (const filename of ["phase3a.js", "phase3b.js", "phase3a-report.js"]) {
-  vm.runInContext(await readFile(new URL("../public/" + filename, import.meta.url), "utf8"), context);
+vm.runInContext(await readFile(new URL("../public/phase3a.js", import.meta.url), "utf8"), context);
+for (const filename of ["legacy-phase3b.js", "legacy-phase3a-report.js"]) {
+  vm.runInContext(await readFile(new URL("./fixtures/" + filename, import.meta.url), "utf8"), context);
 }
 vm.runInContext(await readFile(new URL("./fixtures/phase3a-legacy-selection.js", import.meta.url), "utf8"), context);
 vm.runInContext(`${app}
+${legacyApp}
 mode='specific';traj='mid';shape=null;level='mid';hand='right';
 const testRows=parseCsv(TEST_CSV);knowledge(testRows);globalThis.RESULT1=deterministicReport();globalThis.RESULT2=deterministicReport();globalThis.CALC1=CALC[0];globalThis.HINFO=avgInfo('Horizontal strike spot',CALC[0]);globalThis.VINFO=avgInfo('Vertical strike spot',CALC[0]);
 globalThis.PER_SHOT_ANALYSIS=clubShotAnalysis('9 Iron');

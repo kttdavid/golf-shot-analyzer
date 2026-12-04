@@ -2,8 +2,6 @@
 (() => {
   const domains = new Set(['landingAccuracy', 'carryConsistency', 'ballFlightRepeatability',
     'trajectoryHeight', 'distanceEfficiency', 'shotIntentionMismatch']);
-  const impacts = new Set(['centeredness', 'clubPath', 'faceAngle', 'attackAngle', 'dynamicLoft', 'clubSpeed']);
-  const geometry = new Set(['lowPointDistance', 'swingDirection', 'swingPlane', 'swingRadius']);
   const matrix = [[0, 0, 0], [1, 1, 1], [1, 1, 2], [1, 2, 3], [2, 3, 3]];
   const frequencies = ['NONE', 'ISOLATED', 'OCCASIONAL', 'RECURRING', 'PERSISTENT'];
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -205,84 +203,8 @@
     }).sort(byId) };
   }
 
-  function physicsSupport(records) {
-    const distinct = rows => [...new Map(rows.map(row => [JSON.stringify(row), row])).values()];
-    const mechanisms = records.flatMap(record => record.mechanisms.map(mechanism => ({ ...mechanism, problemId: record.problemId })));
-    const observations = distinct(mechanisms.flatMap(mechanism => mechanism.relevance.observations.map(row => ({
-      ...row, mechanism: mechanism.id, problemId: mechanism.problemId,
-    }))));
-    const conditional = distinct(mechanisms.flatMap(mechanism => mechanism.relevance.constraints.filter(constraint =>
-      ['FEASIBLE', 'CONDITIONAL_INTERVAL', 'CONDITIONAL_REFERENCE_SCENARIOS'].includes(constraint.status)
-      || ['OK', 'MULTIPLE_SOLUTIONS'].includes(constraint.status) && constraint.alternatives?.length)));
-    const comparisons = distinct(records.flatMap(record => record.comparisons));
-    const outcomePairs = comparisons.filter(pair => pair.scope === 'OBSERVED_OUTCOME');
-    const direct = outcomePairs.filter(pair => pair.status === 'SUPPORTED');
-    const directions = unique(direct.map(pair => -Math.sign(pair.factorDelta)).filter(Boolean));
-    const opposed = outcomePairs.some(pair => pair.status === 'COUNTEREXAMPLE') || directions.length > 1;
-    return { observations, conditional, comparisons, checks: distinct(mechanisms.flatMap(mechanism => mechanism.checks)),
-      dataSupported: observations.some(row => row.status === 'DATA_SUPPORTED_RELEVANCE'),
-      contextual: observations.some(row => ['LOCAL_LAUNCH_RESPONSE_RELEVANCE', 'RELEVANT_CHANNEL_FACTOR_UNMEASURED',
-        'FACTOR_CHANGE_DIRECTION_UNRESOLVED'].includes(row.status)),
-      aligned: directions.length === 1 && !opposed, opposed };
-  }
-
-  function focus(priority, inferred, context, facts) {
-    const evidence = inferred.filter(outcome => priority.memberIds.includes(outcome.id)).flatMap(outcome =>
-      outcome.candidates.map(candidate => ({ ...candidate, problemId: outcome.id })));
-    const factors = unique([...evidence.map(item => item.factor), ...context.map(item => item.factor)]);
-    const evaluated = factors.filter(factor => impacts.has(factor) || geometry.has(factor)).map(id => {
-      const records = evidence.filter(item => item.factor === id);
-      const physics = physicsSupport(records);
-      const declared = context.filter(item => item.factor === id);
-      const directions = declared.flatMap(item => item.directions ?? []);
-      const opposed = directions.some(value => directions.some(other => value.field === other.field && value.sign * other.sign < 0));
-      const veto = opposed || declared.some(item => item.alignment === 'conflicting' || item.relevant === false);
-      const positive = physics.aligned || declared.some(item => item.relevant === true && item.alignment === 'aligned' && item.potentialImpact === 'supported');
-      const supported = records.some(item => ['ISOLATED_PRIMARY_FACTOR', 'COMPARISON_SUPPORTED_ASSOCIATION'].includes(item.level))
-        || declared.some(item => item.associationSupported === true);
-      const isolated = (records.some(item => item.level === 'ISOLATED_PRIMARY_FACTOR')
-        || declared.some(item => item.isolated === true)) && priority.memberIds.length === 1 && !physics.opposed;
-      const possible = records.length > 0 || declared.some(item => item.physicallyPossible === true && item.relevant === true);
-      return { id, evidence: records, physics, context: declared, veto,
-        selectable: positive && (supported || possible) && !veto && !physics.opposed, supported, isolated, possible };
-    });
-    const associated = evaluated.filter(item => impacts.has(item.id) && item.supported && !item.veto);
-    const primaryId = associated.length === 1 && associated[0].isolated ? associated[0].id : null;
-    for (const item of evaluated) {
-      item.label = item.id === primaryId ? 'PRIMARY_FACTOR' : item.supported ? 'CONTRIBUTING_FACTOR' : 'POSSIBLE_FACTOR';
-    }
-    const selectable = evaluated.filter(item => impacts.has(item.id) && item.selectable);
-    const ranking = select(selectable, 2, (a, b) => ({ order: factFor(facts, a.id, b.id, 'preference') ?? null,
-      criterion: 'SUPPORTED_FACTOR_PREFERENCE' }));
-    if (ranking.unresolved === 'UNRESOLVED_COMPARISON' && ranking.remainingIds.length <= ranking.remainingSelectionSlots
-      && ranking.comparisons.filter(pair => ranking.remainingIds.includes(pair.a) && ranking.remainingIds.includes(pair.b))
-        .every(pair => !pair.order)) {
-      const tier = selectable.filter(item => ranking.remainingIds.includes(item.id));
-      ranking.tiers.push(tier);
-      ranking.remainingSelectionSlots -= tier.length;
-      ranking.remainingIds = [];
-      ranking.unresolved = null;
-    }
-    let rank = 1;
-    const impactFactors = ranking.tiers.flatMap(tier => {
-      const result = tier.map(item => ({ ...item, rank: tier.length === 1 ? rank : null }));
-      rank += tier.length;
-      return result;
-    });
-    const possibleFactors = evaluated.filter(item => impacts.has(item.id) && !item.veto && item.possible && !item.supported);
-    const launchIds = unique(evidence.filter(item => item.layer === 'ball_launch').map(item => item.factor));
-    return { impactFactors, ranking, primaryFactor: associated.find(item => item.id === primaryId) ?? null,
-      contributingFactors: associated.filter(item => item.id !== primaryId),
-      unrankedFactors: selectable.filter(item => !impactFactors.some(factor => factor.id === item.id && factor.rank != null)),
-      geometryFactors: evaluated.filter(item => geometry.has(item.id) && !item.veto && item.possible),
-      possibleFactors, evidenceLedPossibleFactors: possibleFactors.filter(item =>
-        item.physics.dataSupported || item.physics.contextual || item.physics.conditional.length),
-      launchEvidence: launchIds.map(id => ({ id, ...physicsSupport(evidence.filter(item => item.factor === id)) })),
-      evaluated };
-  }
-
   function decide({ problems = [], intention, comparisons = [], alignments = [],
-    factorContexts = [], factorComparisons = [], physics, assessmentCoverage = [] } = {}) {
+    assessmentCoverage = [] } = {}) {
     const allIds = problems.map(problem => problem.id);
     if (allIds.some(id => typeof id !== 'string' || !id || id.startsWith('group:')) || unique(allIds).length !== allIds.length) {
       return { status: 'INVALID_PROBLEM_IDS', priorities: [] };
@@ -294,30 +216,13 @@
       ? { tiers: [], comparisons: [], unresolved: 'UNRESOLVED_CONSOLIDATION', remainingIds: candidates.map(item => item.id),
         tiedCandidates: [], remainingSelectionSlots: 2 }
       : select(candidates, 2, (a, b) => compare(a, b, comparisons), item => item.impactEstablished);
-    let evidence = null;
-    if (physics) {
-      const { shots = [], problems: physicsProblems = [], comparisons: pairs = [], geometryConstraints = [], scenarios = [] } = physics;
-      const affected = new Map(detections.filter(item => item.status === 'ELIGIBLE').map(item => [item.id, item.shotIds]));
-      const reverse = window.PhysicsReverseInference.analyze({
-        shots, problems: physicsProblems.filter(problem => {
-          const ids = affected.get(problem.id);
-          return ids && problem.shotIds?.length && problem.shotIds.every(id => ids.includes(id));
-        }), comparisons: pairs, geometryConstraints,
-      });
-      evidence = { reverse, counterfactual: scenarios.length
-        ? window.PhysicsCounterfactual.solve({ shots, scenarios, geometryConstraints }) : null };
-    }
-    const withFocus = (priority, rank) => ({ ...priority, rank,
-      focus: focus(priority, evidence?.reverse.outcomes ?? [],
-        factorContexts.filter(item => item.priorityId === priority.id || priority.memberIds.includes(item.priorityId)),
-        factorComparisons.filter(item => item.priorityId === priority.id)) });
     let rank = 1;
     const priorities = ranking.tiers.flatMap(tier => {
-      const selected = tier.map(priority => withFocus(priority, tier.length === 1 ? rank : null));
+      const selected = tier.map(priority => ({ ...priority, rank: tier.length === 1 ? rank : null }));
       rank += tier.length;
       return selected;
     });
-    const tieOptions = ranking.tiedCandidates.map(priority => withFocus(priority, null));
+    const tieOptions = ranking.tiedCandidates.map(priority => ({ ...priority, rank: null }));
     const monitoring = detections.filter(item => item.status === 'MONITORING');
     const unresolvedAssessments = [...detections.filter(item => item.status === 'UNRESOLVED_MATERIALITY'),
       ...assessmentCoverage.filter(item => item.status === 'INSUFFICIENT_DATA')];
@@ -328,7 +233,7 @@
     return { status, monitoring, unresolvedAssessments, assessmentCoverage,
       tiedCandidates: ranking.tiedCandidates, tieOptions, remainingSelectionSlots: ranking.remainingSelectionSlots,
       detections, officialAssessments: detections.map(({ id, assessment }) => ({ id, assessment })),
-      ...combined, ranking, priorities, evidence };
+      ...combined, ranking, priorities };
   }
 
   window.PriorityDecision = Object.freeze({ evaluateMateriality, decide });
