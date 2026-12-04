@@ -11,40 +11,6 @@
   };
   const dimensions = { carryConsistency: 'carry', landingAccuracy: 'landing', ballFlightRepeatability: 'repeatability',
     trajectoryHeight: 'height', shotIntentionMismatch: 'shape', distanceEfficiency: 'carry' };
-  const factorLabels = {
-    centeredness: pair('Centeredness of contact', '擊球點接近桿面中心的程度'),
-    faceAngle: pair('Face angle', '桿面角度'), clubPath: pair('Club path', '桿頭路徑'),
-    attackAngle: pair('Attack angle', '入射角'), dynamicLoft: pair('Dynamic loft', '動態仰角'),
-    clubSpeed: pair('Club speed', '桿頭速度'),
-    lowPointDistance: pair('Low point distance', '最低點距離'), swingDirection: pair('Swing direction', '揮桿方向'),
-    swingPlane: pair('Swing plane', '揮桿平面'), swingRadius: pair('Swing radius', '揮桿半徑'),
-  };
-  const phase3bFactors = { contact: 'centeredness', face_angle: 'faceAngle', path: 'clubPath',
-    aoa: 'attackAngle', dyn_loft: 'dynamicLoft', club_speed: 'clubSpeed' };
-
-  function factorSummary(item) {
-    return item && { id: item.id, label: item.label, name: factorLabels[item.id], rank: item.rank ?? null,
-      evidence: {
-        dataSupported: item.physics.dataSupported, conditional: item.physics.conditional.length > 0,
-        compared: item.physics.comparisons.length > 0, sources: [...new Set(item.context.map(record => record.source).filter(Boolean))],
-      } };
-  }
-
-  function geometrySummary(item) {
-    return { ...factorSummary(item), observations: item.context
-      .filter(record => record.source === 'PHASE_3B_GEOMETRY')
-      .map(({ priorityId, evidence }) => ({
-        priorityId, level: evidence.level, comparisons: evidence.comparisons,
-      })) };
-  }
-
-  function showFactors(items, prefix) {
-    if (!items.length) return [];
-    const values = items.map(item => factorLabels[item.id]);
-    return [pair(prefix.en + ': ' + values.map(item => item.en).join(', ') + '.',
-      prefix.zh + '：' + values.map(item => item.zh).join('、') + '。')];
-  }
-
   function outcomeEvidence(problem) {
     const { counts, evaluable } = problem.materiality;
     if (!counts) return pair(problem.materiality.level ?? 'Materiality unresolved', problem.materiality.level ?? '偏差程度尚未確定');
@@ -58,7 +24,6 @@
     const representative = members.find(member => priority.impactProxy && member.impactProxy === priority.impactProxy)
       ?? members.find(member => member.materiality.level === priority.materiality.level) ?? members[0];
     const dimension = representative.observation?.dimension ?? dimensions[representative.domain];
-    const { focus } = priority;
     let title = titles[representative.domain];
     if (dimension === 'landing' && representative.impactProxy?.entries.length) {
       const misses = representative.impactProxy.entries.filter(entry => entry.ratio > 1);
@@ -67,26 +32,9 @@
         ? pair('Reduce left-side landing misses', '減少落點偏左的失誤')
         : pair('Reduce right-side landing misses', '減少落點偏右的失誤');
     }
-    const evidence = outcomeEvidence(representative);
-    const existing = technicalAssessments[representative.id];
-    const chosen = new Set(focus.impactFactors.filter(item => item.label !== 'POSSIBLE_FACTOR').map(item => item.id));
-    // Reuse the current wording for approved Phase 3B directions. The
-    // direction can appear only for a focus already selected by V2-B.
-    const coaching = existing ? { ...existing, primary: focus.primaryFactor, suppressCombinedCaveat: true,
-      recommendations: existing.recommendations.filter(item => chosen.has(phase3bFactors[item.factor])) } : null;
-    const primary = factorLabels[focus.primaryFactor?.id] ?? pair('Not Determined', '尚未確定');
-    const technical = {
-      impact: pair('Primary Impact Factor: ' + primary.en, '主要影響因素：' + primary.zh),
-      impactDetails: showFactors(focus.contributingFactors, pair('Comparison-supported factors', '有對照支持的因素')),
-      impactNotes: [
-        ...showFactors(focus.evidenceLedPossibleFactors, pair('Possible factors to investigate', '可進一步檢查的可能因素')),
-        ...showFactors(focus.geometryFactors.filter(item => item.supported || item.physics.conditional.length),
-          pair('Related swing geometry to review', '可查看的相關揮桿幾何')),
-      ],
-    };
-    return { item: { id: priority.id, club: priority.club, dimension,
+    return { id: priority.id, club: priority.club, dimension,
       supporting: priority.memberIds.filter(id => id !== priority.id && id !== representative.id),
-      presentation: { title, evidence, technical } }, coaching };
+      presentation: { title, evidence: outcomeEvidence(representative) } };
   }
 
   const statusCopy = {
@@ -100,17 +48,6 @@
 
   const join = (parts, separator = ' · ') => pair(parts.map(item => item.en).join(separator), parts.map(item => item.zh).join(separator));
   const numeric = n => String(Number(n.toFixed(2)));
-  const metricFields = {
-    centeredness: ['impact_offset', 'impact_height'], faceAngle: ['face_angle'], clubPath: ['path'],
-    attackAngle: ['aoa'], dynamicLoft: ['dyn_loft'], clubSpeed: ['club_speed'],
-    lowPointDistance: ['low_point'], swingDirection: ['swing_direction'], swingPlane: ['swing_plane'], swingRadius: ['swing_radius'],
-  };
-  const ballMetrics = {
-    carry: pair('Carry distance', '飛行距離'), offline: pair('Landing position', '落點'),
-    ballSpeed: pair('Ball speed', '球速'), launchAngle: pair('Launch angle', '起飛仰角'),
-    launchDirection: pair('Start direction', '起飛方向'), spinAxis: pair('Spin axis', '旋轉軸'),
-    spinRate: pair('Spin rate', '轉速'), apex: pair('Peak height', '最高點'),
-  };
   const outcomeNames = titles;
   const flightFields = ['carry', 'offline', 'apex', 'launch', 'launch_dir', 'spin', 'spin_axis', 'ball_speed', 'landing_angle', 'curve'];
   const impactFields = ['impact_offset', 'impact_height', 'club_speed', 'face_angle', 'path', 'f2p', 'aoa', 'dyn_loft', 'sl', 'smash'];
@@ -260,10 +197,6 @@
     };
   }
 
-  function compareCopy(example, hand) {
-    return example?.readings?.length ? window.Phase3AReport.linkedReadings(example, hand, () => true) : null;
-  }
-
   function pairValues(field, value) {
     return window.Phase3AReport.measurement(value, field);
   }
@@ -297,133 +230,16 @@
     return null;
   }
 
-  function technology(item, facts, hand, recommendations) {
-    const summary = factorSummary(item);
-    const technical = item.context.filter(record => record.source === 'PHASE_3B' && record.associationSupported);
-    const examples = technical.flatMap(record => record.evidence.comparisons ?? []);
-    const supportedDirections = recommendations.filter(rec => phase3bFactors[rec.factor] === item.id
-      && rec.kind === 'COMPARISON_SUPPORTED' && !rec.provisional);
-    const readings = (metricFields[item.id] ?? []).flatMap(key => {
-      const fact = facts[key];
-      if (!fact) return [];
-      const { consistency, average } = fact;
-      const assessed = consistency.status !== 'INSUFFICIENT_DATA';
-      const label = window.Phase3AReport.labels[key];
-      const translate = text => pair(text, window.__tz?.(text) ?? text);
-      const relevantDirections = supportedDirections.filter(rec => rec.references.some(ref =>
-        ref.field === (key === 'swing_direction' ? 'swing_dir' : key)));
-      return assessed || average ? [{
-        label, average: average ? translate(average.txt) : null,
-        reference: average?.assessment && average.target
-          ? pair(average.target.replace(/^Target: /, ''), (window.__tz?.(average.target) ?? average.target).replace(/^(?:目標：|Target: )/, ''))
-          : null,
-        averageAssessment: average?.assessment ? translate(average.assessment) : null,
-        consistency: assessed ? pairValues(key, consistency.maxDeviation) : null,
-        goal: assessed ? pairValues(key, consistency.tolerance) : null,
-        consistencyStatus: consistency.status,
-        positionRelevant: average?.warn === true || relevantDirections.some(rec => rec.direction !== 'STABILIZE'),
-        spreadRelevant: consistency.status === 'FAIL' || relevantDirections.some(rec => rec.consistency || rec.direction === 'STABILIZE'),
-      }] : [];
-    });
-    const observations = item.physics.observations.filter(record => ['DATA_SUPPORTED_RELEVANCE', 'LOCAL_LAUNCH_RESPONSE_RELEVANCE',
-      'RELEVANT_CHANNEL_FACTOR_UNMEASURED', 'FACTOR_CHANGE_DIRECTION_UNRESOLVED'].includes(record.status))
-      .filter(record => ballMetrics[record.channel]).map(record => {
-        const channel = ballMetrics[record.channel];
-        const shot = record.shotId.split('|')[0], peer = record.referenceId.split('|')[0];
-        const unit = { ballSpeed:'ball_speed', launchDirection:'launch_dir', launchAngle:'launch', spinAxis:'spin_axis',
-          spinRate:'spin', carry:'carry', offline:'offline', apex:'apex' }[record.channel];
-        const delta = Number.isFinite(record.channelDelta) ? (unit === 'spin' ? pair(numeric(record.channelDelta) + ' rpm', numeric(record.channelDelta) + ' rpm')
-          : pairValues(unit, record.channelDelta)) : null;
-        return { scope: record.scope, text: pair(
-          'Shot ' + shot + ' vs. shot ' + peer + ': ' + channel.en + (delta ? ' changed by ' + delta.en : ' differed') + '.',
-          '第 ' + shot + ' 球與第 ' + peer + ' 球相比，' + channel.zh + (delta ? '相差 ' + delta.zh : '有差異') + '。') };
-      });
-    const compatible = item.physics.comparisons.filter(record => record.status === 'SUPPORTED' && ballMetrics[record.response]);
-    const association = compatible.map(record => {
-      const shot = record.shotId.split('|')[0], peer = record.referenceId.split('|')[0];
-      const channel = ballMetrics[record.response];
-      const delta = numeric(record.responseDelta) + ' ' + (record.responseUnit === 'deg' ? '°' : record.responseUnit);
-      return pair('Shot ' + shot + ' vs. shot ' + peer + ' · ' + channel.en + ' changed by ' + delta + '.',
-        '第 ' + shot + ' 球與第 ' + peer + ' 球相比 · ' + channel.zh + '相差 ' + delta + '。');
-    });
-    const why = examples.length || compatible.some(item => item.scope === 'OBSERVED_OUTCOME')
-      ? pair('Comparable shots show this measurement changing alongside the ball-flight result.',
-        '可比較的球次顯示，這項量測與球路結果同時改變。')
-      : compatible.length || observations.some(record => record.scope === 'LOCAL_LAUNCH_RESPONSE_ONLY')
-        ? pair('The comparison supports a launch relationship. Its effect on carry remains undetermined.',
-          '對照支持與起飛條件的關聯，對飛行距離的影響仍未確定。')
-        : observations.length
-          ? pair('The shot comparison makes this a useful factor to investigate in another session.',
-            '球次對照顯示這個因素值得在下次練習中進一步檢查。')
-          : pair('The available readings leave this as a possible explanation to check.',
-            '現有量測只顯示這是值得查證的可能解釋。');
-    return { ...summary, readings, why, examples: examples.map(example => compareCopy(example, hand)).filter(Boolean),
-      physicsReadings: [...association, ...observations.map(item => item.text)] };
-  }
-
-  function jointFactorNote(focus) {
-    if (focus.primaryFactor || focus.contributingFactors.length < 2) return null;
-    const pairs = new Map();
-    for (const factor of focus.contributingFactors) {
-      for (const record of factor.context.filter(record => record.source === 'PHASE_3B' && record.associationSupported)) {
-        for (const comparison of record.evidence.comparisons ?? []) {
-          const key = JSON.stringify([record.priorityId, comparison.affectedId, comparison.baselineId]);
-          const factors = pairs.get(key) ?? new Set();
-          factors.add(factor.id);
-          pairs.set(key, factors);
-        }
-      }
-    }
-    return [...pairs.values()].some(factors => factors.size > 1)
-      ? pair('More than one factor changed in the same shot comparisons. The evidence cannot tell how much each contributed.',
-        '同一組球次對照中有多項因素同時變動，現有證據無法分辨各自的影響程度。')
-      : pair('The evidence points to more than one possible contribution. Their relative effects are still unclear.',
-        '證據支持多項可能的關聯，目前仍無法分辨各自的影響程度。');
-  }
-
-  const geometryLinks = {
-    lowPointDistance: pair('Low point distance and attack angle differed in the paired shots.',
-      '成對球次的最低點距離和入射角都有差異。'),
-    swingDirection: pair('Swing direction and club path differed in the paired shots.',
-      '成對球次的揮桿方向和桿頭路徑都有差異。'),
-    swingPlane: pair('Swing plane and attack angle differed in the paired shots.',
-      '成對球次的揮桿平面和入射角都有差異。'),
-    swingRadius: pair('Swing radius and attack angle differed in the paired shots.',
-      '成對球次的揮桿半徑和入射角都有差異。'),
-  };
-
-  function geometryCard(item, readings, hand, reverse) {
-    const observation = geometrySummary(item);
-    return {
-      ...observation,
-      readings,
-      explanation: observation.observations.length ? geometryLinks[item.id] : null,
-      measured: observation.observations.map(entry => ({
-        level: entry.level, comparisons: entry.comparisons.map(example => compareCopy(example, hand)).filter(Boolean),
-      })),
-      conditional: item.physics.conditional.flatMap(record => {
-        if (record.alternatives?.length) return [record];
-        if (record.source !== 'observations.geometryBounds') return [];
-        const bounds = reverse.get(record.shotId)?.geometryBounds;
-        const intervals = (bounds?.solutions ?? []).flatMap(solution => solution.projections
-          .filter(projection => projection.shotId === record.shotId && Array.isArray(projection[item.id]))
-          .map(projection => ({ interval: projection[item.id], unit: 'deg', referenceApplied: projection.referencePlaneApplied })));
-        return intervals.length ? [{ ...record, intervals, scope: bounds.scope }] : [];
-      }),
-    };
-  }
-
   function build({ assessed, decision, clubs, context, duplicates, shotCount, readingFlags, landingPassRate, measurements = {} }) {
     const hand = context.handedness;
     const selected = [...decision.priorities, ...(decision.tieOptions ?? [])];
-    const views = selected.map(priority => presentationFor(priority, hand, decision.technicalAssessments));
-    const coaching = Object.fromEntries(views.map(({ item, coaching }) => [item.id, coaching]));
-    const display = window.Phase3AReport.buildReport({ ...assessed, priorities: views.map(({ item }) => item) }, hand, coaching);
+    const views = selected.map(priority => presentationFor(priority, hand));
+    const display = window.Phase3AReport.buildReport({ ...assessed, priorities: views }, hand);
     // The summary still describes only engine-selected results, even when ties exist.
     const playerClubs = selected.length === decision.priorities.length ? display.clubs
-      : window.Phase3AReport.buildReport({ ...assessed, priorities: views.slice(0, decision.priorities.length).map(({ item }) => item) }, hand, coaching).clubs;
+      : window.Phase3AReport.buildReport({ ...assessed, priorities: views.slice(0, decision.priorities.length) }, hand).clubs;
     const cards = display.cards.slice(0, decision.priorities.length).map((card, index) => ({ ...card, rank: decision.priorities[index].rank }));
-    const reverse = new Map((decision.evidence?.reverse.observations ?? []).map(shot => [shot.shotId, shot]));
+    const reverse = new Map(decision.measurements.map(shot => [shot.shotId, shot]));
     const clubViews = playerClubs.map(group => {
       const assessedClub = assessed.clubs.find(item => item.club === group.club);
       const club = clubs.find(item => item.club === group.club);
@@ -442,35 +258,16 @@
     const projected = selected.map((priority, index) => {
       const card = display.cards[index];
       const members = priority.members ?? [priority];
-      const facts = measurements[priority.club] ?? {};
-      const { focus } = priority;
-      const recommendations = members.flatMap(member => decision.technicalAssessments[member.id]?.recommendations ?? []);
-      const projectFactor = item => technology(item, facts, hand, recommendations);
-      const chosen = focus.impactFactors.filter(item => item.label !== 'POSSIBLE_FACTOR');
-      const investigationCandidates = focus.impactFactors.filter(item => item.label === 'POSSIBLE_FACTOR');
-      const evidenceLed = focus.evidenceLedPossibleFactors;
-      const investigations = investigationCandidates.length ? investigationCandidates : evidenceLed.length <= 2 ? evidenceLed : [];
-      const visible = new Set([...chosen, ...investigations].map(item => item.id));
-      const otherFactors = [...new Map([focus.primaryFactor, ...focus.contributingFactors, ...focus.possibleFactors, ...focus.unrankedFactors]
-        .filter(item => item && !visible.has(item.id)).map(item => [item.id, item])).values()];
       const linkedOfflineCheck = members.some(member => member.domain === 'landingAccuracy'
         && officialClubs.get(member.club)?.consistency.offline.status === 'FAIL');
       const technicalTypes = [...new Set([...(priority.formalTypes ?? []),
         ...(linkedOfflineCheck ? ['CONSISTENCY_PROBLEM'] : [])])];
       return {
-        technicalTypes, factorUncertainty: jointFactorNote(focus),
-        moreInvestigations: !investigations.length && evidenceLed.length > 2,
+        technicalTypes,
         id: priority.id, club: priority.club, rank: priority.rank, memberIds: priority.memberIds, shotIds: priority.shotIds,
         level: priority.materiality.level, formalTypes: priority.formalTypes, title: card.title, summary: card.evidence,
         outcomes: members.map(member => ({ name: outcomeNames[member.domain], values: performanceValues(member, landingPassRate) })).filter(item => item.values),
-        primaryFactor: factorSummary(focus.primaryFactor), contributingFactors: focus.contributingFactors.map(factorSummary),
-        possibleFactors: focus.possibleFactors.map(factorSummary), selectedFactors: focus.impactFactors.map(factorSummary),
-        unrankedFactors: focus.unrankedFactors.map(factorSummary), chosen: chosen.map(projectFactor),
-        investigations: investigations.map(projectFactor), otherFactors: otherFactors.map(projectFactor),
-        geometryFactors: focus.geometryFactors.map(geometrySummary),
-        relatedGeometry: focus.geometryFactors.filter(item => item.supported || item.physics.conditional.length)
-          .map(item => geometryCard(item, projectFactor(item).readings, hand, reverse))
-          .filter(item => item.measured.length || item.conditional.length), card,
+        supporting: card.supporting,
       };
     });
     const priorities = projected.slice(0, decision.priorities.length);

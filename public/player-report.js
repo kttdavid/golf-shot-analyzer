@@ -20,11 +20,6 @@
     PATTERN_PROBLEM: pair('Repeated pattern', '重複球路模式'),
     CONSISTENCY_PROBLEM: pair('Consistency problem', '穩定度問題'),
   };
-  const factorLevels = {
-    PRIMARY_FACTOR: pair('Primary', '主要'),
-    CONTRIBUTING_FACTOR: pair('Contributing', '影響因素'),
-    POSSIBLE_FACTOR: pair('Possible', '可能因素'),
-  };
   const categoryTitles = [pair('Ball flight', '球路'), pair('Impact factors', '擊球因素'), pair('Swing geometry', '揮桿幾何')];
   const coverageFields = {
     carry: ['Carry distance','飛行距離'], offline: ['Landing position','落點'], apex: ['Peak height','最高點'],
@@ -63,10 +58,9 @@
     const whyOutcome = priority => priority.memberIds.some(id => id.endsWith(':landing'))
       ? pair('A tighter finish makes it easier to keep shots in your intended landing area.', '落點更集中，有助於把球留在預定區域。')
       : pair('A more predictable carry gives you a clearer distance to plan around.', '飛行距離更穩定，能讓你更有把握地選擇擊球距離。');
-    const values = (current, goal, label = null) => '<dl class="report-values">'
-      + (label ? '<div><dt>' + text(label) + '</dt><dd>' + text(current) + '</dd></div>'
-        : '<div><dt>' + text(pair('Current performance', '目前表現')) + '</dt><dd>' + text(current) + '</dd></div>')
-      + (goal ? '<div><dt>' + text(label?.reference ? pair('Club reference', '球桿參考') : pair('Your goal', '你的目標'))
+    const values = (current, goal) => '<dl class="report-values">'
+      + '<div><dt>' + text(pair('Current performance', '目前表現')) + '</dt><dd>' + text(current) + '</dd></div>'
+      + (goal ? '<div><dt>' + text(pair('Your goal', '你的目標'))
         + '</dt><dd>' + text(goal) + '</dd></div>' : '') + '</dl>';
     const outcomeValues = outcome => values(outcome.values.current, outcome.values.goal)
       + para(outcome.values.note) + para(outcome.values.method);
@@ -200,7 +194,7 @@
         + '</article>').join('') + (model.status === 'UNRESOLVED' && !model.tieOptions.length && issue
           ? para(issue,'report-state') : '') : para(issue,'report-state');
       get('bridge').innerHTML = priorities.length ? priorities.map(technical).join('')
-        : para(pair('Technical evidence is shown for selected improvement objectives.', '選定改善目標後，這裡會呈現相關技術證據。'),'report-state');
+        : para(pair('Recorded measurements are available below.', '下方可查看本次記錄的量測。'),'report-state');
       get('recap').innerHTML = h('h2',pair('Your next-session focus','下次練習重點'))
         + (priorities.length ? priorities.map(recap).join('') : para(model.status === 'SATISFACTORY'
           ? model.clubs.flatMap(group => group.strengthHighlights)[0]?.evidence ?? issue : issue))
@@ -217,97 +211,19 @@
       decorate();
     }
 
-    function references(factor, { full = false } = {}) {
-      return factor.readings.map(reading => {
-        const focusOnPosition = reading.average && reading.positionRelevant;
-        const focusOnSpread = reading.consistency && reading.spreadRelevant;
-        const useBoth = full || (!focusOnPosition && !focusOnSpread);
-        const showMean = reading.average && (useBoth || focusOnPosition || !reading.consistency);
-        const showConsistency = reading.consistency && (useBoth || focusOnSpread || !reading.average);
-        return '<div class="technical-reading">' + h('h5',reading.label)
-          + (showMean ? values(reading.average, reading.reference, { ...pair('Your average','你的平均值'), reference: true })
-            + para(reading.averageAssessment) : '')
-          + (showConsistency ? values(pair('±' + reading.consistency.en,'±' + reading.consistency.zh),
-            pair('Within ±' + reading.goal.en,'在 ±' + reading.goal.zh + ' 內'),pair('Your consistency','你的穩定度')) : '')
-          + '</div>';
-      }).join('');
-    }
-
-    function factorCard(factor, recommendation) {
-      const evidence = [...new Map([...factor.examples, ...factor.physicsReadings].map(item => [item.en, item])).values()];
-      return '<div class="technical-factor">' + h('h4',factor.name) + para(factorLevels[factor.label],'factor-level')
-        + references(factor)
-        + h('h5',pair('Why it matters','為何重要')) + para(factor.why)
-        + para(recommendation?.direction,'factor-direction') + para(recommendation?.reason ?? evidence[0],'mut')
-        + para(recommendation?.objective,'mut')
-        + (evidence.length > 1 ? '<details class="report-evidence"><summary>' + text(pair('Additional shot comparisons','其他球次對照')) + '</summary>'
-          + list(evidence) + '</details>' : '') + '</div>';
-    }
-
-    function geometry(item) {
-      const solutions = item.conditional.flatMap(record => {
-        const shot = record.shotId.split('|')[0];
-        const localized = (value, unit) => {
-          const [en,zh] = { deg:['°','°'], in:[' in',' 吋'], cm:[' cm',' 公分'], mm:[' mm',' 毫米'] }[unit] ?? [' '+unit,' '+unit];
-          return pair('Shot ' + shot + ' · ' + value + en, '第 ' + shot + ' 球 · ' + value + zh);
-        };
-        return [
-          ...(record.alternatives ?? []).filter(solution => Number.isFinite(solution.value))
-            .map(solution => localized(format(solution.value), solution.unit)),
-          ...(record.intervals ?? []).map(({interval,unit}) => localized(
-            interval[0] === interval[1] ? format(interval[0]) : interval.map(format).join('–'), unit)),
-        ];
-      });
-      return '<div class="technical-factor">' + h('h4',item.name)
-        + (item.readings.length ? para(pair('Recorded session values','本次記錄的讀值'),'factor-level')
-          + references(item,{ full: true }) : '') + para(item.explanation)
-        + item.measured.map(observation =>
-        para(observation.level === 'A' ? pair('Level A · Repeated measured comparisons','A 級 · 重複的實測對照')
-          : pair('Level B · Preliminary measured clue','B 級 · 初步實測線索'),'factor-level') + list(observation.comparisons)).join('')
-        + (item.conditional.length ? '<details class="report-evidence"><summary>'
-          + text(pair('Conditional model evidence','條件式模型證據')) + '</summary>'
-          + para(pair('The model estimates plausible values from the available inputs. These values are unmeasured and remain hypotheses.',
-            '模型以現有輸入估算可能的數值。這些數值未經實測，仍屬假設。'))
-          + (solutions.length ? list(solutions) : para(pair('Club reference ranges constrain the solution. Several values may still fit.',
-            '球桿參考範圍限制了可能解，仍可能有多個符合條件的數值。'))) + '</details>' : '') + '</div>';
-    }
-
-    const coachingFactors = priority => priority.chosen.length ? priority.chosen : priority.investigations;
-    const coachingByFactor = priority => new Map((priority.card.player.recommendations ?? []).map(item => [{
-      contact: 'centeredness', face_angle: 'faceAngle', path: 'clubPath', aoa: 'attackAngle',
-      dyn_loft: 'dynamicLoft', club_speed: 'clubSpeed',
-    }[item.factor], item]));
-
     function technical(priority) {
-      const coaching = coachingByFactor(priority);
-      const factors = coachingFactors(priority);
-      const alternatives = [...new Map([...priority.otherFactors, ...priority.investigations.filter(item => priority.chosen.length)]
-        .map(item => [item.id,item])).values()];
-      const formal = (priority.technicalTypes).filter(type => types[type]).map(type => types[type]);
+      const formal = priority.technicalTypes.filter(type => types[type]).map(type => types[type]);
       return '<article class="card technical-card" data-priority-id="' + attr(priority.id) + '">' + para(heading(priority),'report-kicker')
         + clubHeading(priority.club) + h('h3',priority.title) + (formal.length ? para(pair(formal.map(item => item.en).join(' · '),
-          formal.map(item => item.zh).join(' · ')),'mut') : '') + list(priority.card.supporting)
-        + h('h4',pair('At impact','觸球時'),'technical-label') + para(priority.card.impact,'technical-primary')
-        + para(priority.factorUncertainty)
-        + factors.map(factor => factorCard(factor,coaching.get(factor.id))).join('')
-        + (alternatives.length ? '<details class="report-evidence"><summary>' + text(pair('Other factors and alternatives','其他因素與可能解釋')) + '</summary>'
-          + alternatives.map(factor => factorCard(factor)).join('') + '</details>' : '')
-        + (priority.relatedGeometry.length ? h('h4',pair('Related swing geometry','相關揮桿幾何'),'technical-label')
-          + priority.relatedGeometry.map(geometry).join('') : '') + '</article>';
+          formal.map(item => item.zh).join(' · ')),'mut') : '')
+        + h('h4',pair('Observed performance','實測表現'),'technical-label')
+        + para(priority.summary) + list(priority.supporting) + '</article>';
     }
 
     function recap(priority) {
-      const factors = coachingFactors(priority);
-      const coaching = coachingByFactor(priority);
-      const label = priority.chosen.length ? pair('Focus on','專注改善') : pair('Investigate','進一步檢查');
       return '<article class="recap-item" data-priority-id="' + attr(priority.id) + '">' + para(heading(priority),'report-kicker')
         + clubHeading(priority.club) + h('h3',priority.title)
-        + (factors.length ? para(label,'recap-label') + factors.map(factor => '<div class="recap-factor">'
-          + h('h4',factor.name) + para(coaching.get(factor.id)?.direction ?? factor.why)
-          + para(coaching.get(factor.id)?.objective) + references(factor) + '</div>').join('')
-          : (priority.moreInvestigations ? para(label,'recap-label') + para(pair('Compare the possible factors listed under the technical evidence.',
-            '對照技術證據中列出的可能因素。')) : '') + para(priority.card.player.fallback))
-        + para(priority.factorUncertainty) + priority.outcomes.map(outcomeValues).join('') + '</article>';
+        + priority.outcomes.map(outcomeValues).join('') + '</article>';
     }
 
     const tieChoices = get('tie-choices');

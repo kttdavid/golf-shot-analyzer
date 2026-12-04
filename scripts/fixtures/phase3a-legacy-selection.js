@@ -75,7 +75,7 @@
     return { ...assessed, priorities: choosePriorities(assessed.observations) };
   }
   function phase3bEvidence(decision) {
-    return window.Phase3B.evaluate(decision, phase3bContexts(outcomeInputs()));
+    return window.Phase3B.evaluate(decision, benefitContexts(outcomeInputs()).map(context => ({ ...context, radiusReference: RADREF[radCat(context.club)] })));
   }
 function drawLegacyPhase3A(model,duplicates=0){
  const paired=copy=>reportCopyHtml(copy.en,copy.zh);
