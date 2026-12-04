@@ -156,7 +156,7 @@
     }
     return {
       direction: Object.fromEntries(Object.entries(byMethod).map(([method, samples]) => [method,
-        describeDirections(samples.map(({ shotId, value }) => ({ shotId, side: Math.sign(value) })))])),
+        describeDirections(samples.map(({ shotId, value }) => ({ shotId, value, side: Math.sign(value) })))])),
       magnitude: Object.fromEntries(Object.entries(byMethod).map(([method, samples]) => [method,
         describeVariation(samples.map(sample => ({ ...sample, value: Math.abs(sample.value) })), 'yd')])),
     };

@@ -1,7 +1,8 @@
 /* Standalone V2-B policy. Existing assessments and V2-A evidence are inputs. */
 (() => {
-  const domains = new Set(['landingAccuracy', 'carryConsistency', 'ballFlightRepeatability',
-    'trajectoryHeight', 'distanceEfficiency', 'shotIntentionMismatch']);
+  const domains = new Set(['landingAccuracy', 'carryConsistency',
+    'trajectoryHeight', 'distanceEfficiency', 'shotIntentionMismatch',
+    'startLineConsistency', 'curveConsistency', 'landingDirectionConsistency', 'apexConsistency']);
   const matrix = [[0, 0, 0], [1, 1, 1], [1, 1, 2], [1, 2, 3], [2, 3, 3]];
   const frequencies = ['NONE', 'ISOLATED', 'OCCASIONAL', 'RECURRING', 'PERSISTENT'];
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;

@@ -4,22 +4,54 @@
   const titles = {
     carryConsistency: pair('Make carry distance more repeatable', '提高飛行距離的穩定度'),
     landingAccuracy: pair('Improve landing accuracy', '提高落點準確度'),
-    ballFlightRepeatability: pair('Improve ball-flight repeatability', '提高球路重現性'),
+    startLineConsistency: pair('Start line consistency', '起飛方向穩定度'),
+    curveConsistency: pair('Curve consistency', '彎曲穩定度'),
+    landingDirectionConsistency: pair('Landing direction consistency', '落點方向穩定度'),
+    apexConsistency: pair('Apex consistency', '最高點穩定度'),
     trajectoryHeight: pair('Match your intended flight height more often', '提高指定彈道高度的達成率'),
     shotIntentionMismatch: pair('Match your intended ball flight more often', '提高指定球路的達成率'),
     distanceEfficiency: pair('Improve distance efficiency', '提高距離效率'),
   };
-  const dimensions = { carryConsistency: 'carry', landingAccuracy: 'landing', ballFlightRepeatability: 'repeatability',
+  const dimensions = { carryConsistency: 'carry', landingAccuracy: 'landing', startLineConsistency: 'start',
+    curveConsistency: 'curve', landingDirectionConsistency: 'landing', apexConsistency: 'height',
     trajectoryHeight: 'height', shotIntentionMismatch: 'shape', distanceEfficiency: 'carry' };
+  const observationCopy = {
+    CURVE_DIRECTION_INCONSISTENCY: pair('The direction of the curve varied materially.', '球路彎曲方向有明顯變化。'),
+    CURVE_MAGNITUDE_INCONSISTENCY: pair('The amount of curve varied materially.', '球路彎曲幅度有明顯變化。'),
+    APEX_TOO_LOW: pair('Shots flew below the applicable apex reference.', '擊球最高點低於適用的參考範圍。'),
+    APEX_TOO_HIGH: pair('Shots flew above the applicable apex reference.', '擊球最高點高於適用的參考範圍。'),
+    DRIVER_ENERGY_TRANSFER: pair('Driver smash factor fell below the reference.',
+      '一號木的擊球效率低於參考範圍。'),
+    DRIVER_BALL_FLIGHT_EFFICIENCY: pair('Driver carry fell short of measured shots at the same ball speed.',
+      '與相同記錄球速的球相比，一號木飛行距離較短。'),
+  };
   function outcomeEvidence(problem) {
-    const { counts, evaluable } = problem.materiality;
+    const { counts, evaluable, measuredSpread, allowedSpread, unit, source } = problem.materiality;
+    if (Number.isFinite(measuredSpread) && Number.isFinite(allowedSpread)) {
+      const labels = {
+        APEX_TOTAL_RANGE: pair('Apex range', '最高點範圍'),
+        DIRECT_CURVE: pair('Tracked curve separation', '實測彎曲差距'),
+        BEND_PROXY: pair('Estimated bend separation', '估算彎曲差距'),
+      };
+      const label = labels[source];
+      const actual = pairValues(unit === 'ft' ? 'apex' : 'carry', measuredSpread);
+      const limit = pairValues(unit === 'ft' ? 'apex' : 'carry', allowedSpread);
+      return pair(label.en + ' ' + actual.en + ' against a ' + limit.en + ' comparison limit.',
+        label.zh + '為 ' + actual.zh + '，比較上限為 ' + limit.zh + '。');
+    }
     if (!counts) return pair(problem.materiality.level ?? 'Materiality unresolved', problem.materiality.level ?? '偏差程度尚未確定');
-    const label = problem.domain === 'carryConsistency' ? pair('carry tolerance', '飛行距離容許值') : pair('landing corridor', '落點範圍');
+    const label = {
+      carryConsistency: pair('carry tolerance', '飛行距離容許值'),
+      startLineConsistency: pair('start line tolerance', '起飛方向容許值'),
+      landingDirectionConsistency: pair('landing direction tolerance', '落點方向容許值'),
+      distanceEfficiency: problem.id.endsWith(':energyTransfer') ? pair('smash-factor shortfall threshold', '擊球效率短差門檻')
+        : pair('carry shortfall tolerance against measured peers', '相對於實測對照球的飛行距離短差容許值'),
+    }[problem.domain] ?? pair('landing corridor', '落點範圍');
     return pair(counts[0] + ' of ' + evaluable + ' evaluated shots exceeded the ' + label.en + '.',
       evaluable + ' 球中有 ' + counts[0] + ' 球超過' + label.zh + '。');
   }
 
-  function presentationFor(priority, hand, technicalAssessments) {
+  function presentationFor(priority, hand) {
     const members = priority.members ?? [priority];
     const representative = members.find(member => priority.impactProxy && member.impactProxy === priority.impactProxy)
       ?? members.find(member => member.materiality.level === priority.materiality.level) ?? members[0];
@@ -180,7 +212,7 @@
         ...observations.map(item => ({ kind: 'unusual', copy: fieldEvidence(item, hand) })),
         ...decision.monitoring.filter(item => item.club === club.club && !shown.has(item.id)
           && dimension.includes(item.observation?.dimension ?? dimensions[item.domain])).map(item => ({
-          kind: 'monitor', copy: item.observation ? fieldEvidence(item.observation, hand) : outcomeEvidence(item),
+          kind: 'monitor', copy: item.observation && !item.materiality.source ? fieldEvidence(item.observation, hand) : outcomeEvidence(item),
         })),
       ];
     };
@@ -191,7 +223,7 @@
         direction, directionNote,
         curve: { distribution: display.shapesLine, classified: pattern.eligible, curved,
           confirmed: flight.status === 'MEANINGFUL_VARIATION' && flight.evidence?.method === 'DIRECT_CURVE', copy: display.flight },
-        notes: noteworthy(['landing', 'carry', 'start', 'curve', 'repeatability', 'shape']),
+        notes: noteworthy(['landing', 'carry', 'start', 'curve', 'shape']),
       },
       height: { ...trajectory(club, official.consistency.apex.minimum), notes: noteworthy(['height']), goal: display.heightGoal },
     };
@@ -203,8 +235,9 @@
 
   function performanceValues(problem, landingPassRate) {
     const { assessment, impactProxy } = problem;
-    if (problem.domain === 'carryConsistency' && Number.isFinite(assessment?.maxDeviation)) {
-      const current = pairValues('carry', assessment.maxDeviation), goal = pairValues('carry', assessment.tolerance);
+    const meanBandField = { carryConsistency: 'carry', startLineConsistency: 'launch_dir', landingDirectionConsistency: 'offline' }[problem.domain];
+    if (meanBandField && Number.isFinite(assessment?.maxDeviation)) {
+      const current = pairValues(meanBandField, assessment.maxDeviation), goal = pairValues(meanBandField, assessment.tolerance);
       return { current: pair('Up to ±' + current.en + ' from your mean', '與平均值最多相差 ±' + current.zh),
         goal: pair('Within ±' + goal.en + ' of your mean', '在平均值 ±' + goal.zh + ' 內') };
     }
@@ -250,7 +283,16 @@
       if (consistency.apex.status === 'PASS') strengths.push(pair('Flight height stayed within its consistency range.', '彈道高度維持在穩定度容許範圍內。'));
       const strengthHighlights = strengthsFor(club, group, measurements[group.club] ?? {},
         (decision.physicsInputs ?? []).filter(shot => club.rows.some(row => row.id === shot.id)), readingFlags);
-      return { ...group, strengths, strengthHighlights, charts: chartsFor(club, assessedClub, group, decision, hand),
+      const detected = decision.detected.find(item => item.club === group.club);
+      const findings = detected.problems.flatMap(item => {
+        const copy = observationCopy[item.kind];
+        if (!copy) return [];
+        const method = item.evidence.comparison?.method;
+        const basis = method === 'DIRECT_CURVE' ? pair('Based on tracked Curve.', '依據實測彎曲量。')
+          : method === 'BEND_PROXY' ? pair('Based on estimated start-to-landing bend.', '依據從起飛至落點的側向偏移估計。') : null;
+        return [basis ? join([copy, basis], ' ') : copy];
+      });
+      return { ...group, extra: [...group.extra, ...findings], strengths, strengthHighlights, charts: chartsFor(club, assessedClub, group, decision, hand),
         coverage: measurementCoverage(club, reverse),
       };
     });
@@ -266,6 +308,8 @@
         technicalTypes,
         id: priority.id, club: priority.club, rank: priority.rank, memberIds: priority.memberIds, shotIds: priority.shotIds,
         level: priority.materiality.level, formalTypes: priority.formalTypes, title: card.title, summary: card.evidence,
+        constituentProblems: [...new Map(members.flatMap(member => (member.findings ?? [])
+          .filter(finding => finding.kind).map(finding => [finding.id, finding]))).values()],
         outcomes: members.map(member => ({ name: outcomeNames[member.domain], values: performanceValues(member, landingPassRate) })).filter(item => item.values),
         supporting: card.supporting,
       };
@@ -282,8 +326,8 @@
       monitoringCount: decision.monitoring.length, tiedCandidates: decision.tiedCandidates.map(({ id, club, memberIds, materiality }) =>
         ({ id, club, memberIds, level: materiality.level })),
       remainingSelectionSlots: decision.remainingSelectionSlots, unresolvedAssessments: decision.unresolvedAssessments,
-      audit: { assessed, decision, clubs, readingFlags,
-        ballFlight: clubs.map(club => window.ShotModel.assessBallFlight(club, reverse, window.Phase3A.lateralEvidence)) } };
+      performanceProblems: decision.detected.flatMap(item => item.problems),
+      audit: { assessed, decision, clubs, readingFlags, ballFlight: decision.ballFlight } };
   }
 
   window.AnalysisReport = Object.freeze({ build });

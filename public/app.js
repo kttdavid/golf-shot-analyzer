@@ -1050,7 +1050,7 @@ function outcomeSettings(){
   minimum:CONSISTENCY_RULES.minimum,heightMinimum:CONSISTENCY_RULES.heightMinimum,
   carryFraction:CONSISTENCY_RULES.carryFraction,landingFraction:ACCURACY_LIMITS.landingFraction,
   startBoundary:PATTERN_LIMITS.startDegrees,curveBoundary:PATTERN_LIMITS.spinAxisDegrees,
-  goalMatchRate:GOAL_MATCH_RATE,evaluateConsistency,
+  goalMatchRate:GOAL_MATCH_RATE,evaluateConsistency,driverSmashReference:SMASHREF.drv,
   intent:{shape:mode==='specific'?shape:null,height:mode==='specific'?({low:'low',mid:'medium',high:'high'}[traj]??null):null},
  };
 }
@@ -1064,7 +1064,7 @@ function outcomeInputs(){
    return {...shot,id,heightBand,heightClass:apexClass(num(shot.apex),heightBand),
     pattern:official.pattern.readings[index],officialAccuracy:evaluateShotAccuracy(shot).status};
   });
-  return {club:official.club,official,rows};
+  return {club:official.club,clubCategory:cat(official.club),official,rows};
  });
 }
 function benefitContexts(clubs){
