@@ -261,10 +261,11 @@ const auditShots = Array.from({ length: 10 }, (_, i) => ({
 
 test("B44 derives reference ratios and the same-scope yard-excess comparator from the official pipeline", () => {
   const result = fromCsv(csv(auditShots), {});
-  out(result, ["7 Iron:carry", "7 Iron:landing"]);
+  assert.equal(result.priorities.length, 2);
   const [carry, landing] = result.priorities;
+  assert.equal(carry.id, "7 Iron:carry");
   assert.equal(carry.assessment.status, "FAIL");
-  assert.equal(landing.assessment.verdict, "fail");
+  assert.equal(landing.members.find(member => member.domain === "landingAccuracy").assessment.verdict, "fail");
   assert.equal(carry.materiality.level, "L3");
   assert.equal(landing.materiality.level, "L3");
   assert.ok(carry.materiality.ratios.every(row => row.ratio === 2));
@@ -304,7 +305,7 @@ test("B46 derives aligned Landing and route evidence from the same shots before 
     launch_direction: i < 5 ? 2 : -2, spin_axis: i < 5 ? -4 : 4 }));
   const result = fromCsv(csv(rows), {});
   const group = result.priorities[0];
-  assert.equal(group.memberIds.join(","), "7 Iron:curveConsistency,7 Iron:landing");
+  assert.equal(group.memberIds.join(","), "7 Iron:curveConsistency,7 Iron:landing,7 Iron:landingDirectionConsistency,7 Iron:startLineConsistency");
   assert.equal(group.shotIds.length, 10);
   assert.equal(group.materiality.level, "L3");
   assert.equal(group.materiality.excess, null);

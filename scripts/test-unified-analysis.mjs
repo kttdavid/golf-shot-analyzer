@@ -102,7 +102,8 @@ test("application CSV entry uses official checks, V2-B ranking and V2-A measurem
   assert.equal(official.consistency.carry.tolerance, 10);
   assert.equal(official.landingAccuracy.onTarget, 5);
   assert.equal(official.consistency.apex.status, "PASS");
-  assert.deepEqual(model.priorities.map(item => item.id), ["7 Iron:carry", "7 Iron:landing"]);
+  assert.deepEqual(model.priorities.map(item => item.memberIds),
+    [["7 Iron:carry"], ["7 Iron:landing", "7 Iron:landingDirectionConsistency"]]);
   assert.deepEqual(model.cards.map(item => item.id), model.priorities.map(item => item.id));
   assert.deepEqual(model.priorities.map(item => item.rank), [1, 2]);
   assert.equal(model.audit.decision.ranking.comparisons[0].source, "YARD_EXCESS_PROXY");
@@ -368,7 +369,7 @@ test("landing overview and recap distinguish session accuracy from the per-shot 
   const { context, document, analyze } = browser();
   const rows = session(10, "Driver").map(row => ({ ...row, carry: 200 }));
   const model = analyze(toCsv(rows));
-  const landing = model.priorities.find(item => item.id === "Driver:landing");
+  const landing = model.priorities.find(item => item.memberIds.includes("Driver:landing"));
   assert.equal(landing.outcomes[0].values.current.en, "50% (5 of 10 shots on target)");
   assert.equal(landing.outcomes[0].values.goal.en, "≥70%");
   assert.equal(landing.outcomes[0].values.goal.zh, "≥70%");
@@ -383,7 +384,7 @@ test("landing overview and recap distinguish session accuracy from the per-shot 
   }
   const boundary = analyze(toCsv(rows.map((row, index) => ({ ...row, offline: index < 3 ? 35 : 0 }))));
   assert.equal(boundary.audit.clubs[0].official.accuracy.verdict, "pass");
-  const boundaryValues = boundary.priorities.find(item => item.id === "Driver:landing").outcomes[0].values;
+  const boundaryValues = boundary.priorities.find(item => item.memberIds.includes("Driver:landing")).outcomes[0].values;
   assert.match(boundaryValues.current.en, /^70% \(7 of 10/);
   assert.match(boundaryValues.note.en, /^Meets/);
 });
@@ -664,6 +665,12 @@ test("height spread is detected with stable Carry and no height intention", () =
   assert.equal(apex.category, "height");
   assert.equal(apex.assessment.observedRange, 20);
   assert.equal(apex.evidence.intention, null);
+  assert.equal(apex.assessment.method, "TOTAL_RANGE");
+  assert.equal(apex.evidence.rangeExcessFt, 2);
+  assert.equal(apex.evidence.rangeRatio, 20 / 18);
+  const priorityInput = report.audit.decision.detections.find(problem => problem.domain === "apexConsistency");
+  assert.equal(priorityInput.materiality.ratios, undefined);
+  assert.equal(priorityInput.materiality.status, "UNRESOLVED_REFERENCE");
   assert.equal(report.audit.decision.detections.find(problem => problem.domain === "apexConsistency").status, "UNRESOLVED_MATERIALITY");
   const referenceOnly = browser().analyze(toCsv(base.map(row => ({ ...row, height_ft: 59 }))));
   assert.equal(referenceOnly.performanceProblems.find(problem => problem.kind === "APEX_TOO_LOW").evidence.referenceOnly, true);
@@ -681,7 +688,9 @@ test("driver energy uses paired speeds and the inclusive Smash Factor band", () 
   }))));
   const low = read("Driver", () => 115.2);
   assert.equal(low.audit.decision.detected[0].driverEfficiency.energyTransfer.status, "BELOW_REFERENCE_PATTERN");
-  assert.ok(low.performanceProblems.some(problem => problem.kind === "DRIVER_ENERGY_TRANSFER"));
+  const energy = low.performanceProblems.find(problem => problem.kind === "DRIVER_ENERGY_TRANSFER");
+  assert.ok(Math.abs(energy.assessment.samples[0].ballSpeedShortfallMph - 0.8) < 1e-10);
+  assert.equal(low.audit.decision.detections.find(item => item.id === "Driver:energyTransfer").status, "UNRESOLVED_MATERIALITY");
   for (const balls of [() => 116, () => 120, i => i < 7 ? 115.2 : 116]) {
     const report = read("Driver", balls);
     assert.ok(!report.performanceProblems.some(problem => problem.kind === "DRIVER_ENERGY_TRANSFER"));
@@ -701,9 +710,81 @@ test("driver flight efficiency needs comparable recorded launch, spin, speed and
   assert.equal(finding.shotIds.length, 5);
   assert.ok(finding.assessment.comparisons.every(item => item.equalRecordedBallSpeed === 145 && item.referenceShotIds.length === 2));
   assert.ok(report.performanceProblems.some(problem => problem.kind === "CARRY_INCONSISTENCY"));
+  assert.ok(finding.assessment.comparisons.every(item => item.carryShortfallYd >= 39));
+  const priority = report.priorities.find(item => item.memberIds.includes("Driver:carry"));
+  assert.ok(priority.memberIds.includes("Driver:distanceEfficiency"));
+  assert.ok(priority.constituentProblems.some(item => item.id === finding.id));
   for (const weaker of [rows.map((row, i) => ({ ...row, ball_speed_mph: 145 + i })),
     rows.map(row => ({ ...row, launch_angle_deg: "" })), rows.map(row => ({ ...row, spin_rate_rpm: "" })),
     rows.map(row => ({ ...row, launch_angle_deg: 12, spin_rate_rpm: 2200 }))]) {
     assert.ok(!read(weaker).performanceProblems.some(problem => problem.kind === "DRIVER_BALL_FLIGHT_EFFICIENCY"));
   }
+});
+
+test("material landing misses hand off a Directional Problem without a formal pattern or Offline failure", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({ ...row, offline: i < 6 ? 5 : 22 }));
+  const report = browser({ level: "mid" }).analyze(toCsv(rows));
+  const { official } = report.audit.clubs[0];
+  assert.equal(report.shotCount, 10);
+  assert.equal(official.accuracy.rate, 0.6);
+  assert.equal(official.accuracy.verdict, "fail");
+  assert.deepEqual([official.consistency.offline.mean, official.consistency.offline.maxDeviation,
+    official.consistency.offline.tolerance, official.consistency.offline.status], [11.8, 10.2, 12, "PASS"]);
+  assert.ok(!report.audit.assessed.findings.some(item => item.dimension === "landing"));
+  const [selected] = report.priorities;
+  assert.deepEqual(selected.memberIds, ["7 Iron:landing"]);
+  assert.equal(selected.level, "L3");
+  const landing = report.performanceProblems.find(item => item.kind === "LANDING_ACCURACY");
+  assert.equal(landing.category, "directional");
+  assert.equal(landing.type, null);
+  assert.equal(landing.shotIds.length, 4);
+  assert.deepEqual(selected.constituentProblems, [landing]);
+  assert.ok(landing.evidence.deviations.every(item => item.ratio === 2.2 && item.tolerance === 10));
+});
+
+test("Start Line and Offline spread have standalone official mean-band materiality paths", () => {
+  const base = satisfactory(10, "7 Iron");
+  const start = browser().analyze(toCsv(base.map((row, i) => ({
+    ...row, launch_direction_deg: i % 2 ? 7.5 : -7.5,
+  }))));
+  const startInput = start.audit.decision.detections.find(item => item.domain === "startLineConsistency");
+  assert.equal(startInput.assessment.tolerance, 3.75);
+  assert.equal(startInput.status, "ELIGIBLE");
+  assert.equal(startInput.materiality.level, "L3");
+  assert.deepEqual(startInput.materiality.counts, [10, 10, 0], "exactly 2× stays on the inclusive boundary");
+  assert.ok(startInput.materiality.ratios.every(item => item.ratio === 2));
+  assert.deepEqual(start.priorities.map(item => item.id), ["7 Iron:startLineConsistency"]);
+  assert.match(start.priorities[0].summary.en, /start line tolerance/);
+  assert.equal(startInput.impactProxy, undefined, "degrees must not be compared using the yard proxy");
+
+  const spread = browser({ level: "tour" }).analyze(toCsv(base.map((row, i) => ({ ...row, offline: i % 2 ? 9 : -9 }))));
+  const spreadInput = spread.audit.decision.detections.find(item => item.domain === "landingDirectionConsistency");
+  assert.equal(spread.audit.clubs[0].official.accuracy.verdict, "pass");
+  assert.deepEqual(spreadInput.materiality.counts, [10, 0, 0]);
+  assert.deepEqual(spread.priorities.map(item => item.id), ["7 Iron:landingDirectionConsistency"]);
+  assert.match(spread.priorities[0].summary.en, /landing direction tolerance/);
+});
+
+test("one selected Directional Priority retains the shared Start Line, Curve, Landing and intention findings", () => {
+  const report = browser({ mode: "specific", shape: "Straight" }).analyze(toCsv(satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, offline: i < 6 ? 5 : 30, launch_direction_deg: i < 6 ? 0 : 12, spin_axis: i < 6 ? 0 : 10,
+    curve_yd: i < 6 ? 0 : 19, curve_source: "measured", curve_reference: "initial_launch_line",
+  }))));
+  assert.equal(report.priorities.length, 1);
+  const [priority] = report.priorities;
+  for (const member of ["startLineConsistency", "curveConsistency", "landing", "landingDirectionConsistency", "shape"]) {
+    assert.ok(priority.memberIds.includes("7 Iron:" + member), JSON.stringify(priority.memberIds));
+  }
+  assert.equal(report.audit.decision.ranking.unresolved, null);
+  const kinds = ["START_LINE_INCONSISTENCY", "CURVE_MAGNITUDE_INCONSISTENCY", "LANDING_ACCURACY",
+    "LANDING_DIRECTION_INCONSISTENCY", "SHOT_SHAPE_INTENTION_MISMATCH"];
+  for (const kind of kinds) {
+    const constituent = priority.constituentProblems.find(item => item.kind === kind);
+    assert.ok(constituent?.shotIds.length && constituent.assessment && constituent.evidence, kind);
+    assert.deepEqual(constituent, report.performanceProblems.find(item => item.id === constituent.id));
+  }
+  const byKind = Object.fromEntries(priority.constituentProblems.map(item => [item.kind, item]));
+  const routeGroups = record => record.evidence.comparison.wings.map(wing => wing.map(row => row.id).sort()).sort();
+  assert.deepEqual(routeGroups(byKind.START_LINE_INCONSISTENCY), routeGroups(byKind.CURVE_MAGNITUDE_INCONSISTENCY));
+  assert.equal(byKind.SHOT_SHAPE_INTENTION_MISMATCH.evidence.intention, "Straight");
 });

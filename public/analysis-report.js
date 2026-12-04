@@ -28,7 +28,11 @@
   function outcomeEvidence(problem) {
     const { counts, evaluable } = problem.materiality;
     if (!counts) return pair(problem.materiality.level ?? 'Materiality unresolved', problem.materiality.level ?? '偏差程度尚未確定');
-    const label = problem.domain === 'carryConsistency' ? pair('carry tolerance', '飛行距離容許值') : pair('landing corridor', '落點範圍');
+    const label = {
+      carryConsistency: pair('carry tolerance', '飛行距離容許值'),
+      startLineConsistency: pair('start line tolerance', '起飛方向容許值'),
+      landingDirectionConsistency: pair('landing direction tolerance', '落點方向容許值'),
+    }[problem.domain] ?? pair('landing corridor', '落點範圍');
     return pair(counts[0] + ' of ' + evaluable + ' evaluated shots exceeded the ' + label.en + '.',
       evaluable + ' 球中有 ' + counts[0] + ' 球超過' + label.zh + '。');
   }
@@ -217,8 +221,9 @@
 
   function performanceValues(problem, landingPassRate) {
     const { assessment, impactProxy } = problem;
-    if (problem.domain === 'carryConsistency' && Number.isFinite(assessment?.maxDeviation)) {
-      const current = pairValues('carry', assessment.maxDeviation), goal = pairValues('carry', assessment.tolerance);
+    const meanBandField = { carryConsistency: 'carry', startLineConsistency: 'launch_dir', landingDirectionConsistency: 'offline' }[problem.domain];
+    if (meanBandField && Number.isFinite(assessment?.maxDeviation)) {
+      const current = pairValues(meanBandField, assessment.maxDeviation), goal = pairValues(meanBandField, assessment.tolerance);
       return { current: pair('Up to ±' + current.en + ' from your mean', '與平均值最多相差 ±' + current.zh),
         goal: pair('Within ±' + goal.en + ' of your mean', '在平均值 ±' + goal.zh + ' 內') };
     }
@@ -289,6 +294,8 @@
         technicalTypes,
         id: priority.id, club: priority.club, rank: priority.rank, memberIds: priority.memberIds, shotIds: priority.shotIds,
         level: priority.materiality.level, formalTypes: priority.formalTypes, title: card.title, summary: card.evidence,
+        constituentProblems: [...new Map(members.flatMap(member => (member.findings ?? [])
+          .filter(finding => finding.kind).map(finding => [finding.id, finding]))).values()],
         outcomes: members.map(member => ({ name: outcomeNames[member.domain], values: performanceValues(member, landingPassRate) })).filter(item => item.values),
         supporting: card.supporting,
       };

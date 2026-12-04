@@ -396,7 +396,8 @@
     const energy = samples.filter(row => row.clubSpeed > 0 && row.ballSpeed > 0).map(row => {
       const below = !nonnegativeDecimalSum([[row.ballSpeed], [-reference[0], row.clubSpeed]]);
       const above = !nonnegativeDecimalSum([[reference[1], row.clubSpeed], [-row.ballSpeed]]);
-      return { ...row, smash: row.ballSpeed / row.clubSpeed, position: below ? 'BELOW' : above ? 'ABOVE' : 'WITHIN' };
+      return { ...row, smash: row.ballSpeed / row.clubSpeed, position: below ? 'BELOW' : above ? 'ABOVE' : 'WITHIN',
+        ballSpeedShortfallMph: below ? (reference[0] * row.clubSpeed - row.ballSpeed) : 0 };
     });
     const below = energy.filter(row => row.position === 'BELOW');
     const energyCovered = sufficient(energy.length, rows.length, minimum);
@@ -414,7 +415,9 @@
       for (const row of group) {
         if (peers.every(peer => peer.carry > row.carry && grade(peer.carry, row.carry, V1.carry, peer.carry)
           && (peer.launch !== row.launch || peer.spin !== row.spin))) {
-          comparisons.push({ shotId: row.id, referenceShotIds: ids(peers), equalRecordedBallSpeed: row.ballSpeed });
+          const referenceCarryYd = peers.at(-1).carry;
+          comparisons.push({ shotId: row.id, referenceShotIds: ids(peers), equalRecordedBallSpeed: row.ballSpeed,
+            referenceCarryYd, carryShortfallYd: referenceCarryYd - row.carry });
         }
       }
     }
@@ -487,7 +490,9 @@
     }
 
     if (consistency.apex.status === 'FAIL') add('height', 'APEX_INCONSISTENCY', 'height', 'CONSISTENCY_PROBLEM', allApex,
-      consistency.apex, { intention: heightGoal.target });
+      consistency.apex, { intention: heightGoal.target,
+        rangeExcessFt: consistency.apex.observedRange - consistency.apex.tolerance,
+        rangeRatio: consistency.apex.tolerance > 0 ? consistency.apex.observedRange / consistency.apex.tolerance : null });
     const target = heightGoal.target;
     const heightRows = rows.filter(row => trustedPositive(row, 'apex') && row.heightBand && !row.evidenceUntrusted?.includes('apex'));
     for (const [sign, kind] of [[-1, 'APEX_TOO_LOW'], [1, 'APEX_TOO_HIGH']]) {
@@ -512,7 +517,7 @@
       add('distance', 'DRIVER_BALL_FLIGHT_EFFICIENCY', 'distanceEfficiency', null,
         efficiency.ballFlight.comparisons.map(item => item.shotId), efficiency.ballFlight);
     }
-    return { club, problems, driverEfficiency: efficiency };
+    return { club, problems, landingEvidence, driverEfficiency: efficiency };
   }
 
   function assess(inputs, config) {

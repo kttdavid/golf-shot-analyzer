@@ -18,4 +18,23 @@ The existing CSV analysis emits `performanceProblems` with `directional`, `heigh
 
 Curve estimates use the existing start-to-landing displacement method. The prior aggregate repeatability measurement remains available for audit. It feeds Start Line, Curve and Landing Direction findings without a separate priority domain.
 
-The adapter sends supported findings to existing V2-B ranking. Carry and Landing Accuracy keep their approved materiality. There is no approved comparable per-shot materiality scale for Start Line spread, Curve, Apex total range or Driver efficiency in this revision. Such inputs remain unresolved unless they are consolidated with an already supported outcome under the existing alignment policy. The V2-B ranking, materiality, and selection algorithms are unchanged. Phase 3A selects no technical factors.
+## Priority materiality and constituent handoff
+
+Carry and Landing Accuracy keep their approved materiality and comparable yard-excess inputs. A structured `LANDING_ACCURACY` finding records usable shots outside the per-shot corridor, with their shot IDs and deviations, independently of formal Pattern and Offline Consistency. This permits a material priority even when the official Offline mean-band check passes.
+
+An official Start Line or Offline mean-band failure supplies `abs(reading − official mean) / official tolerance` for each usable shot. The adapter reconstructs the official decimal mean from its own population and excludes unusable readings from the per-shot ratios. Existing minimum coverage and V2-B severity/frequency rules apply. No yard-excess proxy is assigned to degrees or to spread around the mean Offline. Standalone measured excess supplies evidence of impact within that dimension. Cross-domain ordering still requires comparable impact under V2-B.
+
+Landing accuracy, Offline spread, Start Line, Curve, and intention can share a priority when the contributing records are tied to common affected shots or the same evidenced comparison route. The adapter supplies complete alignment relationships for the supported group. Each member retains its assessment, IDs and evidence in `audit.decision` and selected priorities expose the underlying records in `constituentProblems`. Independent routes remain separate. A shared grouping does not establish a common physical cause.
+
+Repeated Driver carry shortfall is linked to Carry Consistency only if its independently validated cohort matches the shots below the official Carry band. The linked candidate keeps Carry's approved materiality and yard-excess value. The reference used to report the observed shortfall is the shorter of the two longer same-speed peers. Energy Transfer remains separate and records the shortfall in observed ball speed relative to the approved lower Smash Factor bound at that shot's club speed.
+
+## Remaining policy decisions for owner review
+
+| Finding | Available now | Proposed decision for standalone ranking |
+| --- | --- | --- |
+| Apex spread | Official total range, allowed range, excess in feet and session-level range ratio. | Approve a session-level materiality mapping for range ÷ allowed range and decide whether across-session recurrence is needed. Use the total range once. Keep comparative impact separate unless matched data shows an outcome consequence or the player requests a height window. |
+| Curve direction or magnitude | Recorded or estimated group separation, approved bend-separation threshold and aligned Landing Accuracy materiality when available. | Define an acceptable per-shot curve interval for an explicit player intention before using the severity/frequency matrix, or approve a separate group-level mapping. A group separation is not a per-shot miss and Normal Shot has no universal curve target. |
+| Driver energy transfer | Repeated Smash Factor below 1.45 and per-shot ball-speed shortfall at the recorded club speed. | Approve an allowed shortfall in mph or Smash Factor below the existing floor before assigning severity levels. For comparison with Carry or Direction, use matched observed performance evidence. |
+| Driver flight efficiency | Measured same-speed carry shortfalls and approved Carry materiality when the short-shot cohorts match. | Approve a defensible peer reference for each evaluable shot and whether a peer-relative band can be used independently of official Carry Consistency. Require comparable conditions and keep unmatched shots out of the denominator. |
+
+These decisions are not applied automatically. The V2-B ranking, materiality and selection algorithms are unchanged.
