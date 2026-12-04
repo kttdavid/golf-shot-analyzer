@@ -282,7 +282,8 @@
       monitoringCount: decision.monitoring.length, tiedCandidates: decision.tiedCandidates.map(({ id, club, memberIds, materiality }) =>
         ({ id, club, memberIds, level: materiality.level })),
       remainingSelectionSlots: decision.remainingSelectionSlots, unresolvedAssessments: decision.unresolvedAssessments,
-      audit: { assessed, decision, clubs, readingFlags } };
+      audit: { assessed, decision, clubs, readingFlags,
+        ballFlight: clubs.map(club => window.ShotModel.assessBallFlight(club, reverse, window.Phase3A.lateralEvidence)) } };
   }
 
   window.AnalysisReport = Object.freeze({ build });

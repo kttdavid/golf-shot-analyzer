@@ -457,3 +457,132 @@ test("summary acknowledges grounded strengths and gives a next step without prai
   assert.match(summary, /more usable readings[\s\S]*fair comparison/);
   assert.doesNotMatch(summary, /Keep what worked/);
 });
+
+test("ball-flight audit reuses official checks and separates apex from carry", () => {
+  const app = browser();
+  const stable = satisfactory(10, "7 Iron");
+  const report = app.analyze(toCsv(stable.map(row => ({ ...row, launch_angle_deg: 15, spin_rate: 5000 }))));
+  const { directional, heightAndDistance } = report.audit.ballFlight[0];
+  const [{ official }] = report.audit.clubs;
+  assert.deepEqual(directional.startLine, official.consistency.launch_dir);
+  assert.deepEqual(directional.landingDirection, { consistency: official.consistency.offline, accuracy: official.accuracy });
+  for (const [key, field] of [["ballSpeed", "ball_speed"], ["carryDistance", "carry"], ["apex", "apex"]]) {
+    assert.deepEqual(heightAndDistance[key], official.consistency[field]);
+    assert.equal(heightAndDistance[key].status, "PASS");
+  }
+  assert.equal(heightAndDistance.launchAngle.observedRange, 0);
+  assert.equal(heightAndDistance.spinRate.observedRange, 0);
+  const varied = app.analyze(toCsv(stable.map((row, i) => ({
+    ...row, height_ft: i % 2 ? 65 : 85, offline: i % 2 ? -12 : 12,
+    launch_direction_deg: i % 2 ? -5 : 5, ball_speed_mph: (i % 2 ? 100 : 120) + i / 10,
+  })))).audit.ballFlight[0];
+  assert.equal(varied.heightAndDistance.carryDistance.status, "PASS");
+  assert.equal(varied.heightAndDistance.apex.status, "FAIL");
+  assert.equal(varied.heightAndDistance.apex.observedRange, 20);
+  assert.equal(varied.heightAndDistance.ballSpeed.status, "FAIL");
+  assert.equal(varied.directional.startLine.status, "FAIL");
+  assert.equal(varied.directional.landingDirection.accuracy.verdict, "fail");
+});
+
+test("launch and spin variation link same-shot delivery without using Spin Loft as a launch or RPM target", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, launch_angle_deg: i % 2 ? 12 : 20, spin_rate: i % 2 ? 4200 : 5800,
+    dynamic_loft_deg: i % 2 ? 16 : 20, attack_angle_deg: i % 2 ? -4 : 0, impact_height_mm: i % 2 ? -4 : 3,
+  }));
+  const { heightAndDistance: { launchAngle, spinRate } } = browser().analyze(toCsv(rows)).audit.ballFlight[0];
+  assert.equal(launchAngle.status, "DESCRIPTIVE");
+  assert.equal(launchAngle.mean, 16);
+  assert.equal(launchAngle.observedRange, 8);
+  assert.equal(launchAngle.maxDeviation, 4);
+  assert.equal(launchAngle.tolerance, undefined);
+  assert.equal(launchAngle.samples[0].context.dynamicLoft.value, 20);
+  assert.equal(launchAngle.samples[0].context.attackAngle.value, 0);
+  assert.equal(launchAngle.samples[0].context.strikeHeight.value, 3);
+  assert.equal(spinRate.observedRange, 1600);
+  assert.equal(spinRate.unit, "rpm");
+  assert.equal(spinRate.tolerance, undefined);
+  assert.equal(spinRate.supportingChecks.spinLoft.status, "PASS");
+  assert.equal(spinRate.supportingChecks.spinLoft.maxDeviation, 0);
+  assert.equal(spinRate.samples[0].context.spinLoft.reported.provenance, "derived_by_app");
+  assert.equal(spinRate.samples[0].context.clubSpeed.value, 80);
+  assert.equal(spinRate.samples[0].context.strikeHeight.value, 3);
+});
+
+test("Spin Axis direction and magnitude remain descriptive with optional V2-A comparisons", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, spin_axis: i % 2 ? 2 : 8, face_angle_deg: 1, club_path_deg: 0, face_reference: "local",
+    dynamic_loft_deg: 20, attack_angle_deg: -4, impact_offset_mm: 3,
+    spin_axis_source: "measured", spin_axis_convention: "dplane_tilt", spin_axis_independent_of_inputs: "true",
+  }));
+  const read = (app, shots) => app.analyze(toCsv(shots)).audit.ballFlight[0].directional.spinAxis;
+  const axis = read(browser(), rows);
+  assert.deepEqual(axis.direction.counts, { negative: 0, neutral: 0, positive: 10 });
+  assert.equal(axis.magnitude.observedRange, 6);
+  assert.equal(axis.supportingChecks.faceToPath.status, "PASS");
+  assert.equal(axis.supportingChecks.spinLoft.status, "PASS");
+  assert.equal(axis.signed.samples[0].context.strikeOffset.value, 3);
+  assert.equal(axis.dPlaneComparisons.length, 10, "no reported D-Plane Tilt is required");
+  const [comparison] = axis.dPlaneComparisons;
+  assert.equal(comparison.frame, "physical");
+  assert.equal(comparison.normalizedMeasuredValue, 8);
+  assert.equal(comparison.calculated.provenance, "derived_by_app");
+  const mirrored = read(browser({ hand: "left" }), rows.map(row => ({
+    ...row, spin_axis: -row.spin_axis, face_angle_deg: -row.face_angle_deg,
+  })));
+  assert.deepEqual(mirrored.direction.counts, axis.direction.counts);
+  assert.equal(mirrored.dPlaneComparisons[0].normalizedMeasuredValue, -8);
+  assert.equal(mirrored.dPlaneComparisons[0].calculated.value, -comparison.calculated.value);
+  const missing = read(browser(), rows.map(({ face_angle_deg, club_path_deg, dynamic_loft_deg, attack_angle_deg, ...row }) => row));
+  assert.equal(missing.signed.status, "DESCRIPTIVE");
+  assert.equal(missing.magnitude.observedRange, 6);
+  assert.deepEqual(missing.dPlaneComparisons, []);
+});
+
+test("curve separates tracked data from the bend proxy and preserves handedness and coverage", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, launch_direction_deg: i < 4 ? 0 : 1, spin_axis: i < 4 ? -2 : 4,
+    offline: i < 4 ? 0 : 8, offline_source: i === 9 ? "estimated" : "",
+    curve_ft: i < 4 ? -6 - 3 * i : i === 8 ? -99 : "",
+    curve_source: i < 4 ? "measured" : "", curve_reference: i < 4 ? "initial_launch_line" : "",
+    suspect_fields: i === 7 ? "launch_direction_deg" : "",
+  }));
+  const read = (app, shots) => app.analyze(toCsv(shots)).audit.ballFlight[0].directional;
+  const right = read(browser(), rows);
+  const left = read(browser({ hand: "left" }), rows.map(row => ({
+    ...row, launch_direction_deg: -row.launch_direction_deg, spin_axis: -row.spin_axis,
+    offline: -row.offline, curve_ft: row.curve_ft === "" ? "" : -row.curve_ft,
+  })));
+  for (const { curveDirection, curveMagnitude, spinAxis } of [right, left]) {
+    assert.deepEqual(curveDirection.DIRECT_CURVE.counts, { negative: 4, neutral: 0, positive: 0 });
+    assert.equal(curveMagnitude.DIRECT_CURVE.status, "DESCRIPTIVE");
+    assert.equal(curveMagnitude.DIRECT_CURVE.min, 2);
+    assert.equal(curveMagnitude.DIRECT_CURVE.max, 5);
+    assert.deepEqual(curveDirection.BEND_PROXY.counts, { negative: 0, neutral: 0, positive: 4 });
+    assert.ok(Math.abs(curveMagnitude.BEND_PROXY.mean - (8 - 200 * Math.tan(Math.PI / 180))) < 1e-12);
+    assert.ok(curveMagnitude.BEND_PROXY.samples.every(sample => sample.landingStatus === "on_target"));
+    assert.deepEqual(spinAxis.direction.counts, { negative: 4, neutral: 0, positive: 6 });
+    assert.deepEqual(spinAxis.dPlaneComparisons, [], "unverified Spin Axis convention is descriptive only");
+  }
+});
+
+test("missing or suspect readings leave usable measurements visible without filling gaps", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, spin_axis: i === 9 ? -7 : "", spin_axis_source: "misread",
+    launch_angle_deg: i < 3 ? 12 + i : "", spin_rate: i < 3 ? 5000 : "",
+    suspect_fields: i === 0 ? "launch_angle_deg" : "",
+    launch_direction_deg: "", offline: "",
+  }));
+  const audit = browser().analyze(toCsv(rows)).audit.ballFlight[0];
+  const { launchAngle, spinRate, carryDistance } = audit.heightAndDistance;
+  assert.equal(launchAngle.count, 2);
+  assert.equal(launchAngle.mean, 13.5);
+  assert.equal(launchAngle.maxDeviation, null);
+  assert.equal(launchAngle.samples[0].context.attackAngle, null);
+  assert.equal(launchAngle.status, "INSUFFICIENT_DATA");
+  assert.equal(spinRate.count, 3);
+  assert.equal(spinRate.status, "INSUFFICIENT_DATA");
+  assert.equal(audit.directional.spinAxis.magnitude.count, 0);
+  assert.equal(audit.directional.curveMagnitude.BEND_PROXY.count, 0);
+  assert.equal(audit.directional.landingDirection.accuracy.status, "insufficient_data");
+  assert.equal(carryDistance.status, "PASS");
+});
