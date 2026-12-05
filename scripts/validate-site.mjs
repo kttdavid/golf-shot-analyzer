@@ -112,7 +112,10 @@ assert.match(app, /const model=window.GolfAnalysis.analyzeCsv\(csvText\)/);
 assert.match(app, /drawAnalysis\(model,model.duplicates\)/);
 assert.doesNotMatch(worker, /choosePriorities|phase3a-legacy-selection|Phase3B\.evaluate|function focus\(priority|function buildPracticePlan/);
 assert.doesNotMatch(html, /\/phase3b\.js|\/physics-counterfactual\.js/);
-assert.match(worker, /PriorityBenefits\.evaluate/);
+for (const file of ['priority-benefits', 'priority-decision', 'priority-session', 'reverse-coaching']) {
+  const retired = await deployedWorker.fetch(new Request('https://test.invalid/' + file + '.js'));
+  assert.equal(retired.status, 404, file + ' is outside the shipped analysis path');
+}
 const removedDiagnosis = await deployedWorker.fetch(new Request("https://test.invalid/phase3b.js"));
 assert.equal(removedDiagnosis.status, 404);
 assert.match(app, /function outcomeSummary\(shots,club,consistency\)/);

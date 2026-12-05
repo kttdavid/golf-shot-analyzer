@@ -885,8 +885,18 @@ function normClub(c){c=String(c||'').trim();if(!c)return c;const l=c.toLowerCase
  m=l.match(/^(\d)\s*(?:h|hybrid)$/)||l.match(/^hybrid\s*(\d)$/);if(m)return m[1]+' Hybrid';
  const W={pw:'PW',gw:'GW',aw:'AW',sw:'SW',lw:'LW','pitching wedge':'PW','gap wedge':'GW','sand wedge':'SW','lob wedge':'LW','approach wedge':'AW',dr:'Driver',driver:'Driver','1w':'Driver','1 wood':'Driver'};
  return W[l]||c.toLowerCase().replace(/\s+/g,' ').replace(/\b\w/g,x=>x.toUpperCase())}
-function stepRow(t,d,done){return'<div style="display:flex;gap:10px;margin:14px 0;align-items:flex-start"><span style="flex:none;width:18px;text-align:center;color:var(--acc);font-weight:700;padding-top:2px">'+(done?'\u2713':'<span class="mini"></span>')+'</span><div><b>'+t+'</b><div class="mut" style="font-size:14px">'+d+'</div></div></div>'}
-async function revealSteps(rows){clearInterval(planT);const el=$('steps');let h='';for(const r of rows){h+=stepRow(r[0],esc(r[1]),true);el.innerHTML=h+stepRow('Choosing your top priorities','Matching what we found to your goal',false);await new Promise(x=>setTimeout(x,90))}}
+function stepRow(t,d,done){
+ const label=value=>esc(window.LANG_GET?.()==='zh'&&window.__tz?window.__tz(value):value);
+ return '<div style="display:flex;gap:10px;margin:14px 0;align-items:flex-start"><span style="flex:none;width:18px;text-align:center;color:var(--acc);font-weight:700;padding-top:2px">'
+  +(done?'\u2713':'<span class="mini"></span>')+'</span><div><b>'+label(t)+'</b><div class="mut" style="font-size:14px">'+label(d)+'</div></div></div>';
+}
+async function revealSteps(rows){
+ clearInterval(planT);
+ for(const [index,[title,detail]] of rows.entries()){
+  $('steps').innerHTML=rows.slice(0,index).map(([t,d])=>stepRow(t,d,true)).join('')+stepRow(title,detail,false);
+  await new Promise(resolve=>setTimeout(resolve,90));
+ }
+}
 const LC=['#22a06b','#22a06b','#d99a00','#f97316','#8a9a90'],LT=['Excellent','Good','Fair','Needs work','Not shown'];
 function lowPointAssessment(club,v){
  const profile=lowPointProfile(club,v);
@@ -980,6 +990,39 @@ function measurementFacts(official){
  }
  return Object.fromEntries(facts);
 }
+function coachingMeasurements({official,rows},observed){
+ const fields={impact_offset:'strikeOffset',impact_height:'strikeHeight',club_speed:'clubSpeed',face_angle:'faceAngle',
+  path:'clubPath',dyn_loft:'dynamicLoft',aoa:'attackAngle',swing_direction:'swingDirection',
+  low_point:'lowPointDistance',swing_plane:'swingPlane',swing_radius:'swingRadius'};
+ const means={}, consistency={}, samples={};
+ for(const [key,field] of Object.entries(fields)){
+  const column=CONSISTENCY_FIELDS[key]?.[0]??key;
+  samples[key]=rows.flatMap(row=>{
+   const reading=observed.get(row.id)?.readings[field], raw=row.v2Csv?.readings[field];
+   // Keep the existing app's before/after low-point reference for ordinary CSVs.
+   // An undeclared convention still cannot enter the V2-A geometry model.
+   const legacyLowPoint=key==='low_point'&&reading?.reported.quality==='UNVERIFIED_CONVENTION'
+    &&raw?.unit==='in'&&!raw.convention&&(!raw.quality||raw.quality==='valid')&&!row.evidenceUntrusted?.includes(column);
+   const unit=key==='low_point'||key==='swing_radius'?'in':null;
+   if((!Number.isFinite(reading?.value)&&!legacyLowPoint)||!Number.isFinite(row[column])
+      ||unit&&reading.reported.unit!==unit||reading.dependencies.cyclic
+      ||['derived_by_app','calculated_by_device'].includes(reading.reported.provenance))return [];
+   return [{shot:row.shot_no,id:row.id,value:row[column],referenceConventionUnverified:legacyLowPoint===true}];
+  });
+  const check=official.consistency[key];
+  consistency[key]=evaluateConsistency(samples[key].map(reading=>reading.value),{tolerance:check.tolerance,minimum:check.minimum});
+  means[column]=consistency[key].mean;
+ }
+ const group={...official,means:{...official.means,...means,dynamic_loft:means.dyn_loft},consistency:{...official.consistency,...consistency}};
+ const facts=measurementFacts(group);
+ return Object.fromEntries(Object.keys(fields).map(key=>{
+  const fact=facts[key], result=consistency[key];
+  const applicable=['low_point','impact_offset','impact_height','aoa'].includes(key)&&fact.average?.assessment;
+  const pattern=result.status==='INSUFFICIENT_DATA'?'INSUFFICIENT_DATA'
+   : applicable?(fact.average.warn?'OUTSIDE_REFERENCE':'WITHIN_REFERENCE'):'NO_APPLICABLE_TARGET';
+  return [key,{...fact,pattern,samples:samples[key]}];
+ }));
+}
 function reportTile(x){
  const rating=x.lv??4,overall=x.av?.warn?3:rating;
  const r=26,c=2*Math.PI*r,p=[.97,.78,.65,.3,0][rating];
@@ -1067,16 +1110,6 @@ function outcomeInputs(){
   return {club:official.club,clubCategory:cat(official.club),official,rows};
  });
 }
-function benefitContexts(clubs){
- return clubs.map(({official,rows})=>({
-  club:official.club,clubClass:cat(official.club),wedge:radCat(official.club)==='wedge',
-  flightLimits:window.Phase3A.V1,lateralEvidence:window.Phase3A.lateralEvidence,
-  startBoundary:PATTERN_LIMITS.startDegrees,curveBoundary:PATTERN_LIMITS.spinAxisDegrees,
-  landingFraction:ACCURACY_LIMITS.landingFraction,strikeZone:strikeZone(official.club),
-  evaluateConsistency,consistency:official.consistency,rows,
- }));
-}
-
 function analyzeCsvReport(text){
  const {shots,duplicates}=window.PriorityCsv.prepareCsv(text,{parseCsv,prepareShots,csvField});
  if(!shots.length)throw new Error('No shot data was found in the CSV.');
@@ -1091,26 +1124,33 @@ function analyzeCsvReport(text){
  knowledge(shots);
  const clubs=outcomeInputs(),settings=outcomeSettings();
  const assessed=window.Phase3A.assess(clubs,settings);
- const decision=window.PrioritySession.decideSession({
-  clubs,decision:assessed,settings,handedness:hand,clubCategoryFor:radCat,benefitContexts:benefitContexts(clubs),
- });
+ const physicsInputs=window.PriorityCsv.physicsShots(clubs,hand,clubs.map(({club,clubCategory})=>({
+  club,clubClass:clubCategory,wedge:radCat(club)==='wedge',
+ })),radCat);
+ const observed=window.PhysicsReverseInference.analyze({shots:physicsInputs}).observations;
+ const byId=new Map(observed.map(shot=>[shot.shotId,shot]));
+ const ballFlight=clubs.map(club=>window.ShotModel.assessBallFlight(club,byId,window.Phase3A.lateralEvidence));
+ const detected=clubs.map((club,index)=>window.Phase3A.detectProblems(club,
+  assessed.clubs.find(group=>group.club===club.club),ballFlight[index],byId,settings));
  return window.AnalysisReport.build({
-  assessed,decision,clubs,duplicates,shotCount:shots.length,readingFlags,landingPassRate:ACCURACY_LIMITS.passRate,
+  assessed,clubs,duplicates,shotCount:shots.length,readingFlags,landingPassRate:ACCURACY_LIMITS.passRate,
+  goalMatchRate:settings.goalMatchRate,physicsInputs,observed,ballFlight,detected,
   measurements:Object.fromEntries(clubs.map(({official})=>[official.club,measurementFacts(official)])),
+  technical:Object.fromEntries(clubs.map(group=>[group.club,coachingMeasurements(group,byId)])),
   context:{handedness:hand,level,selectedClub:club,intent:settings.intent},
  });
 }
 window.GolfAnalysis=Object.freeze({analyzeCsv:analyzeCsvReport});
 
 function phase3aSteps(){
- return [['Evaluating your ball flight','Direction, shape and distance'],
-  ['Checking flight height','Against your club speed'],
-  ['Checking what repeats','One-sided misses, two-sided misses and shot-to-shot changes']];
+ return [['Assessing ball flight','Direction, height and distance'],
+  ['Checking your measurements','Average positions and shot-to-shot consistency'],
+  ['Choosing your next-session focus','A practical goal based on your readings']];
 }
 function drawAnalysis(model,duplicates=0){
  drawAvail();drawDisp2();flightCards2();
  drawCons5($('measurement-cards'),$('other-measurements'));
- $('other-measurements').open=false;
+ $('other-measurements').open=true;
  $('more-impact').open=false;
  $('limits').querySelectorAll('details').forEach(detail=>detail.open=false);
  $('glossary').open=false;

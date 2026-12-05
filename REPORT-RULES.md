@@ -1,5 +1,7 @@
 # Golf Shot Analyzer 報告判定規則
 
+The assessment standards remain in force. The priority and diagnosis sections describe historical regression behavior. The current coaching report contract is documented in [Unified analysis](qa/unified-analysis.md).
+
 ## Phase 1 regression baseline
 
 | Case | Expected result |
