@@ -1158,16 +1158,37 @@ test("ordinary Driver CSV supports an observational strike and delivery comparis
   assert.ok(!coachingFactors(unverified).includes("centeredness"));
 });
 
-test("iron strike location can inform Start Line without implying a wood bulge response", () => {
+test("iron strike location can inform Start Line with a nonzero Club Path change within tolerance", () => {
   const rows = satisfactory(10, "7 Iron").map((row, i) => ({
-    ...row, launch_direction_deg: i < 5 ? 0 : 10, face_angle_deg: .4, club_path_deg: 1.2,
+    ...row, launch_direction_deg: i < 5 ? 0 : 10, face_angle_deg: .4, club_path_deg: i < 5 ? 1.2 : 1.7,
     impact_offset_mm: i < 5 ? 1 : -14, impact_height_mm: 2, offline: "",
   }));
   const model = browser({ level: "low" }).analyze(toCsv(rows));
+  const pathCheck = model.audit.clubs[0].official.consistency.path;
+  const pathChange = Math.abs(rows[5].club_path_deg - rows[0].club_path_deg);
+  assert.equal(pathCheck.status, "PASS");
+  assert.ok(pathChange > 0 && pathChange < pathCheck.tolerance);
   assert.deepEqual(coachingFactors(model), ["centeredness"]);
   assert.ok(witnesses(model).every(item => item.why === "START_CONTACT" && item.support === "OBSERVED_RELATIONSHIP"));
   const missing = browser({ level: "low" }).analyze(toCsv(rows.map(row => ({ ...row, impact_offset_mm: "" }))));
   assert.deepEqual(missing.coaching, []);
+});
+
+test("observed Swing Direction supports Club Path coaching without geometry model inputs", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, face_angle_deg: 0, club_path_deg: i < 5 ? -18 : 18,
+    launch_direction_deg: i < 5 ? -7.5 : 7.5, swing_direction_deg: i < 5 ? -15 : 15,
+    offline: "",
+  }));
+  const model = browser().analyze(toCsv(rows));
+  assert.equal(model.audit.clubs[0].official.consistency.swing_direction.status, "FAIL");
+  assert.deepEqual(coachingFactors(model), ["clubPath"]);
+  const swing = model.coaching[0].evidence[0].geometry.find(item => item.field === "swingDirection");
+  assert.ok(swing);
+  assert.equal(swing.impactField, "clubPath");
+  assert.equal(swing.basis, "OBSERVED_TOGETHER");
+  assert.equal(swing.comparison.modeled, null);
+  assert.deepEqual([swing.comparison.actual, swing.comparison.peer], [15, -15]);
 });
 
 test("three relevant factors can be distinguished by measured support when all launch readings vary", () => {

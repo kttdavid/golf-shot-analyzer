@@ -276,7 +276,7 @@
       }
       const family = clubFamily(a);
       const comparableDelivery = noLargerThanTolerance(face, a.consistency?.face_angle)
-        && noLargerThanTolerance(path, a.consistency?.club_path)
+        && noLargerThanTolerance(path, a.consistency?.path)
         && Math.abs(start) > Math.max(Math.abs(face), Math.abs(path));
       if (comparableDelivery && centredPair(a, b, 'strikeOffset') && (family === 'iron'
         || family === 'wood' && aligned(strike, start * a.handSign))) {
@@ -465,7 +465,7 @@
   };
 
   const geometryOfficial = {
-    swingDirection: 'swing_dir', swingPlane: 'swing_plane', swingRadius: 'swing_radius', lowPointDistance: 'low_point',
+    swingDirection: 'swing_direction', swingPlane: 'swing_plane', swingRadius: 'swing_radius', lowPointDistance: 'low_point',
   };
   function relatedGeometry(witnesses, shots, minimum, official) {
     const byField = new Map();
