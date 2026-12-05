@@ -269,6 +269,7 @@ for (const script of ["shot-model", "phase3a", "priority-benefits", "app"]) {
   runInNewContext(await readFile(new URL("../public/" + script + ".js", import.meta.url), "utf8"), sandbox);
 }
 runInNewContext(await readFile(new URL("./fixtures/legacy-phase3b.js", import.meta.url), "utf8"), sandbox);
+runInNewContext(await readFile(new URL("./fixtures/legacy-unified-entry.js", import.meta.url), "utf8"), sandbox);
 const fromCsv = runInNewContext(`(csv, options) => {
   level = options.level ?? 'mid'; hand = options.hand ?? 'right'; club = null;
   shape = options.shape ?? null; traj = options.height ?? null; mode = shape || traj ? 'specific' : 'normal';

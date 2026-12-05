@@ -1,5 +1,15 @@
 # V2-C.1 unified analysis pipeline
 
+## Current coaching report
+
+`GolfAnalysis.analyzeCsv` still imports measurements and runs the official assessments. The player report now uses `clubs[].technical` for independent average-reference and consistency checks and `focus[]` for the next-session objectives. Each focus gives a bilingual action, reason, current measurement and existing goal. `audit` retains assessment results, observations, measurement provenance and physics inputs. The historical priority implementation below is covered by standalone regression tests and is outside the shipped report path.
+
+Coaching can use an explicit unmet intention, an off-reference low point, an off-reference or inconsistent strike location, an official ball-flight failure, or another measured technical deviation. The first two distinct areas in that order are shown. With no supported change, a passing measurement supplies one maintenance objective. If the available readings do not support any objective, the report requests a better sample. No materiality level, cross-metric score, or diagnosis controls these choices.
+
+For ordinary CSV low-point values without an explicit convention, the recommendation uses the existing app’s signed before/after-ball display reference. This does not make those values eligible for V2-A geometry inference. Strike advice shows partial coverage using the number of usable readings for each axis. Swing Direction, Swing Plane and Swing Radius references labeled informational do not become corrective average targets.
+
+## Historical V2-C.1 contract
+
 ## Application entry point
 
 The existing **Analyze my game** button calls `window.GolfAnalysis.analyzeCsv(csvText)` using the current handicap, handedness, club and shot intention. Upload preview uses the existing parser for validation and a row count. Analysis passes the original CSV text to `PriorityCsv.prepareCsv` so it can attach metadata at import, then applies the existing selected-club override, handedness conversion and duplicate handling. Source shot numbers are preserved. Internal evidence IDs distinguish shots within and between club groups.

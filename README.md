@@ -1,6 +1,6 @@
 # Golf Shot Analyzer
 
-A bilingual, deterministic golf-shot analyzer for launch-monitor CSV files. It compares ball-flight outcomes first, then ranks at most two measured development priorities.
+A bilingual, deterministic golf-shot analyzer for launch-monitor CSV files. It assesses ball flight and technical measurements, then suggests one or two practical next-session focuses when the readings support them.
 
 ## Commands
 
@@ -35,17 +35,17 @@ Use Attack Angle and Apex as the visual references for new animations. Both use 
 
 ## Analysis principles
 
-- Intention → performance → possible causes → development priority.
-- At most two priorities; zero is valid.
+- Assess direction, height and distance, then independently assess impact factors and swing geometry.
+- Give one or two measured improvements, or one maintenance objective when the assessed results are steady. Ask for more data when the readings cannot support a coaching objective.
 - Position and consistency are assessed separately.
 - Club-specific rules must not be generalized across driver, woods, hybrids and irons.
 - The selected club overrides any club name in the uploaded CSV and is used throughout the report.
 - Measured CSV values take precedence over derived values. Face-to-path and spin loft are only derived when the measured field is absent.
-- Attack angle can support a low-point diagnosis, but should not duplicate it as a second priority.
+- Related measurements such as Attack Angle and Low Point Distance share one focus when both describe the same area to work on.
 - Height consistency is the apex range (`maximum - minimum`), not deviation from the average. A failed range is reported before any average-height classification.
 - A selected height goal takes priority over generic height labels. Goal match and height consistency remain separate checks but share one concise status message.
-- The practice section, cause section and recap use one ordered plan. The plan carries the supporting measurements and leaves the cause open when evidence is limited.
+- Each coaching focus gives an action, a reason, the current measurement and an existing goal. Measured deviations can justify practice when ball flight is satisfactory.
 - Users can request a specific shot or assess the effectiveness of their normal flight against the target.
 - Reports state what to improve, not swing-mechanics instructions.
 
-See [the report decision rules](REPORT-RULES.md) for the thresholds and release checks.
+See [the active coaching report contract](qa/unified-analysis.md) and [the report decision rules](REPORT-RULES.md) for assessment standards and historical release checks.

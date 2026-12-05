@@ -9,6 +9,7 @@ const uploadedShotCsv = await readFile(new URL("../shot-data-10-shots.csv", impo
 const shotModel = await readFile(new URL("../public/shot-model.js", import.meta.url), "utf8");
 const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
 const legacyApp = await readFile(new URL("./fixtures/legacy-app-report.js", import.meta.url), "utf8");
+const legacyEntry = await readFile(new URL("./fixtures/legacy-unified-entry.js", import.meta.url), "utf8");
 const i18n = await readFile(new URL("../public/i18n.js", import.meta.url), "utf8");
 assert.ok(app, "app script found");
 
@@ -42,6 +43,7 @@ for (const filename of ["legacy-phase3b.js", "legacy-phase3a-report.js"]) {
 }
 vm.runInContext(await readFile(new URL("./fixtures/phase3a-legacy-selection.js", import.meta.url), "utf8"), context);
 vm.runInContext(`${app}
+${legacyEntry}
 ${legacyApp}
 mode='specific';traj='mid';shape=null;level='mid';hand='right';
 const testRows=parseCsv(TEST_CSV);knowledge(testRows);globalThis.RESULT1=deterministicReport();globalThis.RESULT2=deterministicReport();globalThis.CALC1=CALC[0];globalThis.HINFO=avgInfo('Horizontal strike spot',CALC[0]);globalThis.VINFO=avgInfo('Vertical strike spot',CALC[0]);

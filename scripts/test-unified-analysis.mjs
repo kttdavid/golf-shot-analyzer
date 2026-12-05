@@ -7,6 +7,11 @@ import { arcGeometry, driverContact, ironLow } from "./fixtures/phase3b-evidence
 const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
 const sources = await Promise.all([...html.matchAll(/<script src="([^"]+)"><\/script>/g)]
   .map(async ([, file]) => [file, await readFile(new URL("../public/" + file, import.meta.url), "utf8")]));
+// Keep the retired selection and report contract covered without shipping it.
+const legacySources = await Promise.all([
+  ...["priority-benefits", "priority-decision", "priority-session", "reverse-coaching"].map(name => "../public/" + name + ".js"),
+  ...["analysis-report", "player-report", "entry"].map(name => "./fixtures/legacy-unified-" + name + ".js"),
+].map(async path => [path, await readFile(new URL(path, import.meta.url), "utf8")]));
 
 function element() {
   const classes = new Set();
@@ -24,7 +29,7 @@ function element() {
   };
 }
 
-function browser(settings = {}) {
+function browser(settings = {}, { historical = true } = {}) {
   const elements = new Map();
   const document = {
     getElementById(id) {
@@ -51,6 +56,7 @@ function browser(settings = {}) {
   });
   context.window = context;
   for (const [filename, source] of sources) vm.runInContext(source, context, { filename });
+  if (historical) for (const [filename, source] of legacySources) vm.runInContext(source, context, { filename });
   vm.runInContext(`level = settings.level ?? 'mid'; hand = settings.hand ?? 'right';
     club = settings.club ?? null; mode = settings.mode ?? 'normal';
     shape = settings.shape ?? null; traj = settings.traj ?? null;`, context);
@@ -1221,4 +1227,94 @@ test("an irreducible three-factor tie leaves a bilingual observation alongside t
   assert.equal(boundary.availableSlots, 2);
   assert.match(boundary.context.en, /Comparable evidence/);
   assert.match(boundary.context.zh, /證據相近/);
+});
+
+const production = settings => browser(settings, { historical: false });
+
+test("production directly coaches a measured low-point pattern and strike consistency with good flight", async () => {
+  const rows = satisfactory(9, "8 Iron").map((row, i) => ({
+    ...row, carry: 145 + i / 10, height_ft: 80, attack_angle_deg: -5,
+    low_point_distance: i % 2 ? .6 : .4, impact_offset_mm: i < 6 ? [-20, -4, 0, 3, 5, 18][i] : "",
+    impact_height_mm: i < 6 ? [-25, -4, 0, 3, 6, 8][i] : "",
+  }));
+  const { analyze, context, document } = production();
+  const model = analyze(toCsv(rows));
+  assert.equal(context.PriorityDecision, undefined);
+  assert.equal(context.ReverseCoaching, undefined);
+  assert.deepEqual(model.focus.map(item => item.key), ["low_point", "contact"]);
+  const group = model.clubs[0];
+  assert.equal(group.technical.low_point.pattern, "OUTSIDE_REFERENCE");
+  assert.equal(group.technical.low_point.consistency.status, "PASS");
+  assert.equal(group.technical.impact_offset.pattern, "WITHIN_REFERENCE");
+  assert.equal(group.technical.impact_offset.consistency.status, "FAIL");
+  assert.match(model.focus[0].goal.en, /3–6\.5 in after the ball/);
+  assert.match(model.focus[1].goal.en, /±10\.6 mm/);
+  assert.match(model.focus[1].why.en, /6\/9/);
+  assert.equal(group.charts.landing.accuracy.verdict, "pass");
+
+  context.testFile = { name: "direct-focus.csv", type: "text/csv", text: async () => toCsv(rows) };
+  await vm.runInContext("(async()=>{ $('file').onchange({target:{files:[testFile]}}); await uploadQueue; await $('go').onclick(); })()", context);
+  const get = id => document.getElementById(id);
+  assert.ok(get("err").classList.contains("hide"), get("err").textContent);
+  assert.equal(get("p2").classList.contains("hide"), false);
+  assert.match(get("weak").innerHTML, /data-focus="low_point"[\s\S]*data-focus="contact"/);
+  assert.match(get("weak").innerHTML, /Current performance[\s\S]*Your goal/);
+  assert.doesNotMatch(get("weak").innerHTML, /Priority 01|L[0-3]|unresolved/i);
+  const cards = get("measurement-cards").innerHTML;
+  assert.equal((cards.match(/class="measure-row"/g) ?? []).length, 3);
+  assert.equal((cards.match(/class="measure-tile"/g) ?? []).length, 9);
+  assert.match(cards,/Swing geometry measurements/);
+  assert.equal(get("other-measurements").open,true);
+  assert.match(get("disp").innerHTML, /<svg/);
+  assert.match(get("flight").innerHTML, /<svg/);
+});
+
+test("production uses one focus for a single improvement or to maintain a good result", () => {
+  const app = production();
+  const rows = satisfactory(9, "7 Iron");
+  const steady = app.analyze(toCsv(rows));
+  assert.equal(steady.focus.length, 1);
+  assert.match(steady.focus[0].title.en, /Maintain landing accuracy/);
+  assert.equal(steady.focus[0].key, "landing");
+  const varying = app.analyze(toCsv(rows.map((shot, i) => ({...shot, carry:i<4?162:198}))));
+  assert.deepEqual(varying.focus.map(item=>item.key), ["carry"]);
+  const insufficient = app.analyze(toCsv(rows.slice(0,2)));
+  assert.deepEqual(insufficient.focus, []);
+  assert.match(insufficient.notReady.en, /enough usable readings/);
+});
+
+test("production respects explicit intent, excludes suspect technical readings and preserves official checks", () => {
+  const rows = satisfactory(10, "PW").map((row,i)=>({...row, spin_axis:6,launch_direction_deg:-1,
+    low_point_distance: i === 0 ? 99 : 4, suspect_fields: i === 0 ? "low_point_distance" : "",
+    impact_offset_mm:i<3?25:"", impact_height_mm:i<3?-25:""}));
+  const app = production({mode:"specific",shape:"Draw"});
+  const model = app.analyze(toCsv(rows));
+  assert.equal(model.focus[0].key,"shape");
+  const group = model.clubs[0];
+  assert.equal(group.technical.low_point.pattern,"WITHIN_REFERENCE");
+  assert.equal(group.technical.low_point.consistency.mean,4);
+  assert.equal(group.technical.impact_offset.consistency.status,"INSUFFICIENT_DATA");
+  assert.equal(model.audit.clubs[0].official.consistency.low_point.status,"FAIL");
+  assert.equal(model.focus.some(item=>["low_point","contact"].includes(item.key)),false);
+});
+
+test("production CSV regression fixtures each get a measured focus and keep frozen assessments", async () => {
+  const fixtures = [
+    ["../9-iron-11-shots.csv"],["../shot-data-10-shots.csv","8 Iron"],
+    ["./fixtures/7-iron-11-shots-6106-6116.csv","7 Iron"],["./fixtures/8-iron-10-shots.csv"],
+    ["./fixtures/golf_5_hybrid_10_shots.csv"],["./fixtures/golf_8_iron_10_shots.csv"],
+    ["./fixtures/golf_driver_10_shots.csv"],["./fixtures/unknown-club-11-shots.csv","PW"],
+  ];
+  for (const [file,club] of fixtures) {
+    const csv = await readFile(new URL(file,import.meta.url),"utf8");
+    const app = production({club});
+    const model = app.analyze(csv);
+    const old = browser({club}).analyze(csv);
+    assert.deepEqual(model.audit.assessed,old.audit.assessed,file);
+    assert.deepEqual(model.audit.ballFlight,old.audit.ballFlight,file);
+    assert.deepEqual(model.audit.measurements,old.audit.decision.measurements,file);
+    assert.ok(model.focus.length>=1&&model.focus.length<=2,file);
+    assert.ok(model.focus.every(item=>["title","why","current","goal"].every(key=>item[key]?.en&&item[key]?.zh)),file);
+    assert.deepEqual(app.analyze(csv).focus,model.focus,file);
+  }
 });

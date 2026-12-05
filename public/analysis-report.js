@@ -1,20 +1,6 @@
-/* Structured V2-C.1 report and a projection onto the current report layout. */
+/* Measured assessments and next-session coaching copy. */
 (() => {
   const pair = (en, zh) => ({ en, zh });
-  const titles = {
-    carryConsistency: pair('Make carry distance more repeatable', '提高飛行距離的穩定度'),
-    landingAccuracy: pair('Improve landing accuracy', '提高落點準確度'),
-    startLineConsistency: pair('Start line consistency', '起飛方向穩定度'),
-    curveConsistency: pair('Curve consistency', '彎曲穩定度'),
-    landingDirectionConsistency: pair('Landing direction consistency', '落點方向穩定度'),
-    apexConsistency: pair('Apex consistency', '最高點穩定度'),
-    trajectoryHeight: pair('Match your intended flight height more often', '提高指定彈道高度的達成率'),
-    shotIntentionMismatch: pair('Match your intended ball flight more often', '提高指定球路的達成率'),
-    distanceEfficiency: pair('Improve distance efficiency', '提高距離效率'),
-  };
-  const dimensions = { carryConsistency: 'carry', landingAccuracy: 'landing', startLineConsistency: 'start',
-    curveConsistency: 'curve', landingDirectionConsistency: 'landing', apexConsistency: 'height',
-    trajectoryHeight: 'height', shotIntentionMismatch: 'shape', distanceEfficiency: 'carry' };
   const observationCopy = {
     CURVE_DIRECTION_INCONSISTENCY: pair('The direction of the curve varied materially.', '球路彎曲方向有明顯變化。'),
     CURVE_MAGNITUDE_INCONSISTENCY: pair('The amount of curve varied materially.', '球路彎曲幅度有明顯變化。'),
@@ -25,62 +11,8 @@
     DRIVER_BALL_FLIGHT_EFFICIENCY: pair('Driver carry fell short of measured shots at the same ball speed.',
       '與相同記錄球速的球相比，一號木飛行距離較短。'),
   };
-  function outcomeEvidence(problem) {
-    const { counts, evaluable, measuredSpread, allowedSpread, unit, source } = problem.materiality;
-    if (Number.isFinite(measuredSpread) && Number.isFinite(allowedSpread)) {
-      const labels = {
-        APEX_TOTAL_RANGE: pair('Apex range', '最高點範圍'),
-        DIRECT_CURVE: pair('Tracked curve separation', '實測彎曲差距'),
-        BEND_PROXY: pair('Estimated bend separation', '估算彎曲差距'),
-      };
-      const label = labels[source];
-      const actual = pairValues(unit === 'ft' ? 'apex' : 'carry', measuredSpread);
-      const limit = pairValues(unit === 'ft' ? 'apex' : 'carry', allowedSpread);
-      return pair(label.en + ' ' + actual.en + ' against a ' + limit.en + ' comparison limit.',
-        label.zh + '為 ' + actual.zh + '，比較上限為 ' + limit.zh + '。');
-    }
-    if (!counts) return pair(problem.materiality.level ?? 'Materiality unresolved', problem.materiality.level ?? '偏差程度尚未確定');
-    const label = {
-      carryConsistency: pair('carry tolerance', '飛行距離容許值'),
-      startLineConsistency: pair('start line tolerance', '起飛方向容許值'),
-      landingDirectionConsistency: pair('landing direction tolerance', '落點方向容許值'),
-      distanceEfficiency: problem.id.endsWith(':energyTransfer') ? pair('smash-factor shortfall threshold', '擊球效率短差門檻')
-        : pair('carry shortfall tolerance against measured peers', '相對於實測對照球的飛行距離短差容許值'),
-    }[problem.domain] ?? pair('landing corridor', '落點範圍');
-    return pair(counts[0] + ' of ' + evaluable + ' evaluated shots exceeded the ' + label.en + '.',
-      evaluable + ' 球中有 ' + counts[0] + ' 球超過' + label.zh + '。');
-  }
-
-  function presentationFor(priority, hand) {
-    const members = priority.members ?? [priority];
-    const representative = members.find(member => priority.impactProxy && member.impactProxy === priority.impactProxy)
-      ?? members.find(member => member.materiality.level === priority.materiality.level) ?? members[0];
-    const dimension = representative.observation?.dimension ?? dimensions[representative.domain];
-    let title = titles[representative.domain];
-    if (dimension === 'landing' && representative.impactProxy?.entries.length) {
-      const misses = representative.impactProxy.entries.filter(entry => entry.ratio > 1);
-      const signs = new Set(misses.map(entry => Math.sign(entry.signed) * (hand === 'left' ? -1 : 1)));
-      if (signs.size === 1 && !signs.has(0)) title = signs.has(-1)
-        ? pair('Reduce left-side landing misses', '減少落點偏左的失誤')
-        : pair('Reduce right-side landing misses', '減少落點偏右的失誤');
-    }
-    return { id: priority.id, club: priority.club, dimension,
-      supporting: priority.memberIds.filter(id => id !== priority.id && id !== representative.id),
-      presentation: { title, evidence: outcomeEvidence(representative) } };
-  }
-
-  const statusCopy = {
-    SATISFACTORY: pair('No material performance problem was found in the assessed outcomes.', '已完成的表現評估未發現明顯問題。'),
-    MONITORING: pair('Monitor the observed misses in another comparable session.', '請在下次可比較的練習中持續觀察這些偏差。'),
-    INSUFFICIENT_EVIDENCE: pair('More usable measurements are needed to assess some outcomes.', '部分項目需要更多可用量測才能評估。'),
-    NOT_ASSESSED: pair('There are no assessed outcomes in this sample.', '這組資料尚無已完成的表現評估。'),
-    UNRESOLVED: pair('Some findings need more evidence or a choice before a priority can be confirmed.',
-      '部分結果需要更多證據或選擇，才能確定改善重點。'),
-  };
-
   const join = (parts, separator = ' · ') => pair(parts.map(item => item.en).join(separator), parts.map(item => item.zh).join(separator));
   const numeric = n => String(Number(n.toFixed(2)));
-  const outcomeNames = titles;
   const flightFields = ['carry', 'offline', 'apex', 'launch', 'launch_dir', 'spin', 'spin_axis', 'ball_speed', 'landing_angle', 'curve'];
   const impactFields = ['impact_offset', 'impact_height', 'club_speed', 'face_angle', 'path', 'f2p', 'aoa', 'dyn_loft', 'sl', 'smash'];
   const geometryFields = ['swing_dir', 'swing_plane', 'swing_radius', 'low_point'];
@@ -187,7 +119,7 @@
     return items.slice(0, 3);
   }
 
-  function chartsFor(club, group, display, decision, hand) {
+  function chartsFor(club, group, display, hand) {
     const { official } = club, { accuracy, pattern } = official;
     const sign = hand === 'left' ? -1 : 1;
     const left = accuracy.misses.filter(shot => shot.offline * sign < 0).length;
@@ -205,17 +137,9 @@
     const directionNote = pair(left + ' left · ' + right + ' right outside the corridor',
       '目標區外：左側 ' + left + ' 球 · 右側 ' + right + ' 球');
     const fieldEvidence = window.Phase3AReport.evidence;
-    const noteworthy = dimension => {
-      const observations = group.observations.filter(item => item.characteristic === 'ISOLATED' && dimension.includes(item.dimension));
-      const shown = new Set(observations.map(item => item.id));
-      return [
-        ...observations.map(item => ({ kind: 'unusual', copy: fieldEvidence(item, hand) })),
-        ...decision.monitoring.filter(item => item.club === club.club && !shown.has(item.id)
-          && dimension.includes(item.observation?.dimension ?? dimensions[item.domain])).map(item => ({
-          kind: 'monitor', copy: item.observation && !item.materiality.source ? fieldEvidence(item.observation, hand) : outcomeEvidence(item),
-        })),
-      ];
-    };
+    const noteworthy = dimensions => group.observations
+      .filter(item => item.characteristic === 'ISOLATED' && dimensions.includes(item.dimension))
+      .map(item => ({ kind: 'unusual', copy: fieldEvidence(item, hand) }));
     return {
       landing: {
         accuracy: { onTarget: accuracy.onTarget, eligible: accuracy.eligible, rate: accuracy.rate,
@@ -229,231 +153,174 @@
     };
   }
 
-  function pairValues(field, value) {
-    return window.Phase3AReport.measurement(value, field);
+  const metric = (value, field) => window.Phase3AReport.measurement(value, field);
+  const labels = () => window.Phase3AReport.labels;
+  const notReady = pair('Record another set with enough usable readings for a coaching focus.',
+    '請再記錄一組有足夠可用讀值的擊球，以便找出練習重點。');
+
+  function technicalFocus(club, fields, facts, shotCount) {
+    const parts = fields.map(key => ({ key, ...facts[key] })).filter(fact => fact.pattern === 'OUTSIDE_REFERENCE'
+      || fact.consistency.status === 'FAIL');
+    if (!parts.length) return null;
+    const contact = fields.length === 2;
+    const name = contact ? pair('Strike location','擊球點') : parts[0].key==='low_point'
+      ? pair('Low point distance','最低點距離') : labels()[parts[0].key];
+    const hasPattern = parts.some(fact => fact.pattern === 'OUTSIDE_REFERENCE');
+    const hasSpread = parts.some(fact => fact.consistency.status === 'FAIL');
+    const patternWhy = pair('The average is outside the reference for this club.', '平均值超出這支球桿的參考範圍。');
+    const consistencyWhy = pair('The readings varied beyond the consistency tolerance.', '讀值變動超過穩定度容許範圍。');
+    const reasons = [hasPattern && patternWhy, hasSpread && consistencyWhy].filter(Boolean);
+    if (parts[0].key === 'low_point') reasons.push(pair('Low point shows where the club bottoms out relative to the ball.',
+      '最低點顯示桿頭在球前或球後到達揮桿弧線的最低位置。'));
+    if (contact) reasons.push(pair('Where you strike the face can affect energy transfer.', '桿面上的擊球位置會影響能量傳遞。'));
+    const current = [], goals = [];
+    const coverage = new Map();
+    for (const fact of parts) {
+      const field = labels()[fact.key];
+      if (fact.pattern === 'OUTSIDE_REFERENCE') {
+        const translate = value => window.__tz?.(value) ?? value;
+        current.push(pair(field.en + ' average ' + fact.average.txt, field.zh + '平均 ' + translate(fact.average.txt)));
+        goals.push(pair(fact.average.target, translate(fact.average.target)));
+      }
+      if (fact.consistency.status === 'FAIL') {
+        const seen = metric(contact ? Number(fact.consistency.maxDeviation.toFixed(1)) : fact.consistency.maxDeviation, fact.key);
+        const limit = metric(fact.consistency.tolerance,fact.key);
+        current.push(pair(field.en + ' ±' + seen.en, field.zh + ' ±' + seen.zh));
+        goals.push(pair(field.en + ' within ±' + limit.en, field.zh + '維持在 ±' + limit.zh + ' 內'));
+      }
+      if (fact.samples.length < shotCount) {
+        if (!coverage.has(fact.samples.length)) coverage.set(fact.samples.length, []);
+        coverage.get(fact.samples.length).push(field);
+      }
+    }
+    for (const [count, topics] of coverage) {
+      const readings = join(topics,' / ');
+      reasons.push(pair(readings.en + ' coverage ' + count + '/' + shotCount + ' shots.',
+        readings.zh + '有 ' + count + '/' + shotCount + ' 球的讀值。'));
+    }
+    const title = hasPattern ? pair('Bring ' + name.en.toLowerCase() + ' toward the club reference', '讓' + name.zh + '接近球桿參考範圍')
+      : pair('Make ' + name.en.toLowerCase() + ' more repeatable', '提高' + name.zh + '的穩定度');
+    const comparisons = parts.flatMap(fact => {
+      const distance = reading => Math.abs(reading.value - fact.consistency.mean);
+      const sorted = [...fact.samples].sort((a,b) => distance(a)-distance(b) || a.shot-b.shot || a.id.localeCompare(b.id));
+      const peer = sorted[0], away = sorted.at(-1);
+      return fact.consistency.status==='FAIL' && peer && away && distance(away)>distance(peer) ? [{field:fact.key,
+        shot:away.shot, deviation:distance(away), referenceShot:peer.shot, referenceDeviation:distance(peer)}] : [];
+    });
+    if (comparisons.length) {
+      const {field,shot,deviation,referenceShot,referenceDeviation} = comparisons[0];
+      const away=metric(deviation,field), near=metric(referenceDeviation,field), label=labels()[field];
+      reasons.push(pair('For '+label.en.toLowerCase()+', shot '+shot+' was '+away.en+' from your average and shot '
+        +referenceShot+' was '+near.en+' away.',label.zh+'方面，第 '+shot+' 球偏離平均 '+away.zh+'，第 '
+        +referenceShot+' 球偏離 '+near.zh+'。'));
+    }
+    return { club, key:contact?'contact':parts[0].key, title, why:join(reasons,' '),
+      current:join(current), goal:join(goals), comparisons };
   }
 
-  function performanceValues(problem, landingPassRate) {
-    const { assessment, impactProxy } = problem;
-    const meanBandField = { carryConsistency: 'carry', startLineConsistency: 'launch_dir', landingDirectionConsistency: 'offline' }[problem.domain];
-    if (meanBandField && Number.isFinite(assessment?.maxDeviation)) {
-      const current = pairValues(meanBandField, assessment.maxDeviation), goal = pairValues(meanBandField, assessment.tolerance);
-      return { current: pair('Up to ±' + current.en + ' from your mean', '與平均值最多相差 ±' + current.zh),
-        goal: pair('Within ±' + goal.en + ' of your mean', '在平均值 ±' + goal.zh + ' 內') };
-    }
-    if (problem.domain === 'landingAccuracy' && assessment?.status === 'assessed' && impactProxy) {
-      const percent = assessment.rate * 100;
-      const rounded = Number(numeric(percent));
-      // Preserve which side of the official boundary the displayed percentage lands on.
-      const shown = rounded === landingPassRate * 100 && assessment.verdict === 'fail' ? '<' + rounded : rounded;
-      const actual = shown + '%';
-      const standard = numeric(landingPassRate * 100) + '%';
-      const corridor = numeric(assessment.targetFraction * 100) + '%';
-      return {
-        current: pair(actual + ' (' + assessment.onTarget + ' of ' + assessment.eligible + ' shots on target)',
-          actual + '（' + assessment.eligible + ' 球中 ' + assessment.onTarget + ' 球落在目標區）'),
-        goal: pair('≥' + standard, '≥' + standard),
-        note: assessment.verdict === 'pass'
-          ? pair('Meets the landing accuracy standard.', '達到落點準確度標準。')
-          : pair('Below the landing accuracy standard.', '低於落點準確度標準。'),
-        method: pair('A shot counts as on target when it finishes within ±' + corridor + ' of its own carry distance from the target line.',
-          '以每球飛行距離的 ±' + corridor + ' 為目標線兩側的範圍，落在範圍內即算達標。'),
-      };
-    }
-    return null;
+  function flightFocus(group, club, landingPassRate, goalMatchRate) {
+    const { consistency, accuracy, goalMatch } = club.official;
+    const heightGoal = group.assessments.heightGoal;
+    const percent = rate => numeric(rate * 100) + '%';
+    const goalPercent = percent(landingPassRate);
+    const rate = Number.isFinite(accuracy.rate) ? percent(accuracy.rate) : null;
+    const onTarget = accuracy.verdict === 'fail' && rate === goalPercent ? '<' + goalPercent : rate;
+    const landing = accuracy.status === 'assessed' ? {
+      club:club.club,key:'landing', passed:accuracy.verdict==='pass',
+      title:pair('Land more shots in the target area','讓更多球落在目標區'),
+      why:pair('A tighter finishing area makes your shot more predictable. The corridor is ±'
+        + percent(accuracy.targetFraction) + ' of each shot’s carry.',
+        '落點更集中，球路更容易預測。每球的目標範圍為其飛行距離的 ±' + percent(accuracy.targetFraction) + '。'),
+      current:pair(onTarget + ' ('+accuracy.onTarget+'/'+accuracy.eligible+' shots on target)',
+        onTarget + '（'+accuracy.onTarget+'/'+accuracy.eligible+' 球落在目標區）'),
+      goal:pair('At least '+goalPercent,'至少 '+goalPercent),
+    } : null;
+    const checks = ['carry','apex','launch_dir','offline'].flatMap(key => {
+      const check = consistency[key];
+      if (check.status === 'INSUFFICIENT_DATA') return [];
+      const height = key === 'apex';
+      const seen = metric(height?check.observedRange:check.maxDeviation,key), limit=metric(check.tolerance,key);
+      const label = labels()[key];
+      return [{club:club.club,key,passed:check.status==='PASS',
+        title:pair('Make '+label.en.toLowerCase()+' more repeatable','提高'+label.zh+'的穩定度'),
+        why:pair(height?'The highest and lowest shots define the height range.':'The check compares each reading with your own average.',
+          height?'彈道高度全距取最高球與最低球的差。':'以每筆讀值與你的平均值比較。'),
+        current:pair(label.en+' '+(height?'total range ':'maximum deviation ±')+seen.en,label.zh+(height?'全距 ':'最大偏差 ±')+seen.zh),
+        goal:pair('Within '+(height?'':'±')+limit.en,'在 '+(height?'':'±')+limit.zh+' 內')}];
+    });
+    const intention = [[goalMatch,group.shapeGoal,'shape'],[heightGoal,group.heightGoal,'height']].flatMap(([goal,current,key]) =>
+      goal.status!=='mismatch'?[]:[{club:club.club,key,title: key==='shape'
+        ?pair('Match your intended shot shape more often','提高指定球形的達成率')
+        :pair('Match your intended flight height more often','提高指定彈道高度的達成率'),
+        why:pair('You selected this goal for the session.','這是你為本次練習選擇的目標。'),
+        current,goal:pair('Match on at least '+percent(goalMatchRate)+' of measured shots',
+          '至少 '+percent(goalMatchRate)+' 的實測擊球符合指定目標')}]);
+    return { intention, flight:[landing,...checks].filter(Boolean) };
   }
 
-  const coachingNames = {
-    centeredness: pair('Strike location', '擊球點'), strikeOffset: pair('Horizontal strike spot', '水平擊球點'),
-    strikeHeight: pair('Vertical strike spot', '垂直擊球點'), faceAngle: pair('Face angle', '桿面角度'),
-    clubPath: pair('Club path', '桿頭路徑'), dynamicLoft: pair('Dynamic loft', '動態桿面仰角'),
-    attackAngle: pair('Attack angle', '攻角'), clubSpeed: pair('Club speed', '桿頭速度'),
-    swingDirection: pair('Swing direction', '揮桿方向'), swingPlane: pair('Swing plane', '揮桿平面'),
-    swingRadius: pair('Swing radius', '揮桿半徑'), lowPointDistance: pair('Low point distance', '最低點距離'),
-  };
-  const coachingReasons = {
-    START_FACE: pair('The face angle moved with the measured start line.', '桿面角度與實測起飛方向同向變動。'),
-    START_PATH: pair('The measured start-line change extended beyond the face-angle change toward the club-path change.', '實測起飛方向的變化超過桿面角度的變化，並朝桿頭路徑的變化方向移動。'),
-    START_CONTACT: pair('Start line and strike location varied together on shots with similar face and path readings.', '在桿面與路徑讀值相近的擊球中，起飛方向與擊球點一同變動。'),
-    CURVE_DELIVERY: pair('The delivery change is consistent with the observed difference in curve.', '擊球時的桿頭條件變化與觀察到的彎曲差異相符。'),
-    CURVE_GEAR: pair('The strike location and measured spin-axis difference fit a gear-effect contribution under the centered-contact comparison.', '擊球點與實測旋轉軸的差異符合齒輪效應可能有影響的情況。比較採用中心擊球模型。'),
-    CURVE_CONTACT_OBSERVED: pair('Strike location moved with the recorded spin axis and curve in these comparisons.', '在這些對照球中，擊球點與記錄的旋轉軸及球路彎曲一同變動。'),
-    VERTICAL_LAUNCH: pair('This reading moved with launch angle on the compared shots.', '這項讀值在對照球中與起飛仰角同向變動。'),
-    VERTICAL_CONTACT: pair('Launch angle and vertical strike location varied together in these comparisons.', '在這些對照球中，起飛仰角與垂直擊球點一同變動。'),
-    TRANSFER_CONTACT: pair('Contact was farther from centre where less club speed transferred to ball speed.', '桿頭速度轉換為球速的效率較低時，擊球點也更偏離桿面中心。'),
-    OBLIQUE_TRANSFER: pair('The calculated spin loft and measured speed transfer changed in physically compatible directions.', '計算的旋轉仰角與實測速度轉換效率的變化在物理上相符。'),
-    SPEED_CARRY: pair('Club speed and ball speed moved with measured carry in these comparisons.', '在這些對照中，桿頭速度與球速都隨實測飛行距離變動。'),
-    SPIN_LOFT: pair('The calculated spin-loft change is consistent with the observed spin-rate difference.', '計算的旋轉仰角變化與實測轉速差異相符。'),
-    SPIN_LOFT_OBSERVED: pair('This reading changed alongside the reported spin loft and spin rate.', '這項讀值與記錄的旋轉仰角及轉速一同變動。'),
-    SPIN_CONTACT: pair('The vertical strike and spin-rate readings moved in a direction consistent with vertical gear effect.', '垂直擊球點與轉速的變化方向符合垂直齒輪效應。'),
-  };
-  const coachingMetrics = {
-    launchDirection: ['°', pair('Start line', '起飛方向')], offline: [' yd', pair('Landing offset', '落點偏差')],
-    apex: [' ft', pair('Apex', '最高點')], carry: [' yd', pair('Carry', '飛行距離')],
-    smashFactor: ['', pair('Smash factor', '擊球效率')],
-  };
-  const displayUnit = unit => ({ deg: '°', ratio: '' }[unit] ?? ' ' + unit);
-  function coachingComparison(item, label) {
-    const unit = displayUnit(item.unit);
-    const current = numeric(item.actual) + unit, peer = numeric(item.peer) + unit;
-    return pair(label.en + ' ' + current + ' on shot ' + item.affectedShot + ' · ' + peer + ' on comparison shot ' + item.referenceShot,
-      '第 ' + item.affectedShot + ' 球' + label.zh + ' ' + current + ' · 對照第 ' + item.referenceShot + ' 球 ' + peer);
+  function chooseFocus(groups) {
+    // A stated intention comes first. Direct contact and low-point references
+    // provide actionable practice even when flight outcomes pass their checks.
+    const areas = {landing:'direction', launch_dir:'direction', offline:'direction', shape:'direction',
+      face_angle:'direction', path:'direction', swing_direction:'direction',
+      apex:'height', height:'height', dyn_loft:'height', aoa:'low_point'};
+    const choices = [];
+    const used = new Set();
+    const ordered = [groups.flatMap(group=>group.intention),groups.flatMap(group=>group.direct),
+      groups.flatMap(group=>group.flight.filter(item=>!item.passed)),groups.flatMap(group=>group.other)].flat();
+    for (const item of ordered) {
+      const area = item.club + ':' + (areas[item.key] ?? item.key);
+      if (used.has(area)) continue;
+      used.add(area);
+      choices.push(item);
+      if (choices.length === 2) return choices;
+    }
+    if (choices.length) return choices;
+    const steady = groups.flatMap(group=>group.flight).find(item=>item.passed) ?? groups.map(group=>group.steady).find(Boolean);
+    const measure = steady?.key==='landing'?pair('landing accuracy','落點準確度'):steady&&labels()[steady.key];
+    return steady ? [{...steady,title:pair('Maintain '+measure.en.toLowerCase(),'維持'+measure.zh),
+      why:pair('This result met its standard. Use the same club and target next time to check that it holds.',
+        '這項表現已達標。下次使用相同球桿與目標，確認是否能重現。')}] : [];
   }
 
-  function launchContext(comparison) {
-    const { affected, reference } = comparison.readings;
-    if (comparison.route === 'start' && affected.dynamicLie && reference.dynamicLie
-      && affected.dynamicLie.value !== reference.dynamicLie.value) {
-      const lie = [affected, reference].map(shot => numeric(shot.dynamicLie.value) + '°').join(' / ');
-      return pair('Dynamic lie also differed (' + lie + '), so its influence cannot be separated here.',
-        '動態桿底角也有變化（' + lie + '），這組對照無法單獨判定其影響。');
-    }
-    if (comparison.route === 'flightEfficiency') {
-      const launch = [affected, reference].map(shot => numeric(shot.launchAngle.value) + '°').join(' / ');
-      const spin = [affected, reference].map(shot => numeric(shot.spinRate.value) + ' rpm').join(' / ');
-      const speed = numeric(affected.ballSpeed.value) + ' mph';
-      return pair('At the same recorded ball speed (' + speed + '), launch was ' + launch + ' and spin was ' + spin + '.',
-        '記錄球速同為 ' + speed + '，兩球起飛仰角為 ' + launch + '，轉速為 ' + spin + '。');
-    }
-    if (comparison.why === 'CURVE_GEAR') {
-      const show = residual => numeric(residual.normalizedMeasuredValue) + '° / ' + numeric(residual.calculated.value) + '°';
-      const [first, second] = comparison.details.residuals.map(show);
-      return pair('Measured spin axis / calculated centered-contact tilt · ' + first + ' vs. ' + second + '.',
-        '實測旋轉軸 ／ 中心擊球模型計算傾角 · ' + first + ' 與 ' + second + '。');
-    }
-    if (comparison.route === 'curve' && comparison.support === 'OBSERVED_RELATIONSHIP' && comparison.details.contexts) {
-      const contexts = comparison.details.contexts;
-      const readings = [['axis', pair('Spin axis', '旋轉軸')], ['faceToPath', pair('Face-to-path', '桿面與路徑差')],
-        ['spinLoft', pair('Spin loft', '旋轉仰角')]].flatMap(([field, label]) => {
-        if (!contexts.every(item => Number.isFinite(item[field]))) return [];
-        const angle = contexts.map(item => numeric(item[field]) + '°').join(' / ');
-        return [pair(label.en + ' ' + angle, label.zh + ' ' + angle)];
-      });
-      return readings.length ? pair('Shot context · ' + readings.map(item => item.en).join(' · ') + '.',
-        '對照球數據 · ' + readings.map(item => item.zh).join(' · ') + '。') : null;
-    }
-    if (comparison.why === 'SPEED_CARRY') {
-      const { clubSpeedTerm, transferTerm } = comparison.details.breakdown;
-      const show = n => (n > 0 ? '+' : '') + numeric(n) + ' mph';
-      return pair('Ball-speed difference by calculation · Club speed ' + show(clubSpeedTerm) + ' · Smash factor ' + show(transferTerm) + '.',
-        '球速差異的計算分解 · 桿頭速度 ' + show(clubSpeedTerm) + ' · 擊球效率 ' + show(transferTerm) + '。');
-    }
-    return null;
-  }
-
-  function coachingFor(priorities, options) {
-    const { recommendations, boundaries } = window.ReverseCoaching.selectionFor(priorities, options);
-    const coaching = recommendations.map(recommendation => ({ ...recommendation,
-      title: coachingNames[recommendation.factor],
-      views: recommendation.evidence.map(item => {
-        const comparison = item.comparison;
-        const label = coachingNames[comparison.field];
-        const [unit, outcomeName] = coachingMetrics[comparison.metric] ?? [' yd', comparison.method === 'DIRECT_CURVE'
-          ? pair('Tracked curve', '實測彎曲量') : pair('Estimated bend', '估算側向偏移')];
-        const actual = numeric(comparison.outcome.actual) + unit, peer = numeric(comparison.outcome.peer) + unit;
-        const repeat = comparison.route !== 'flightEfficiency'
-          && item.directions.find(({ field }) => field === comparison.field)?.direction === 'REPEAT';
-        const reference = numeric(comparison.peer) + displayUnit(comparison.unit);
-        const performanceGoal = comparison.approvedGoal && pair('Driver smash-factor reference ' + comparison.approvedGoal.join('–') + '.',
-          '一號木擊球效率參考範圍 ' + comparison.approvedGoal.join('–') + '。');
-        const goal = comparison.approvedGoal ? pair('Move ' + label.en.toLowerCase() + ' toward your higher-transfer comparison reading (' + reference + ').',
-          '讓' + label.zh + '接近擊球效率較高的對照球讀值（' + reference + '）。')
-          : repeat ? pair('Make ' + label.en.toLowerCase() + ' more repeatable and compare the resulting ball flight.', '提高' + label.zh + '的穩定度，再比較球路。')
-            : pair('Work toward the reading from your own reference shot (' + reference + ') and compare the ball flight.',
-              '試著接近你自己對照球的讀值（' + reference + '），再比較球路。');
-        return { priorityId: item.priorityId, current: coachingComparison(comparison, label), goal, performanceGoal,
-          evidence: pair(outcomeName.en + ' on those shots ' + actual + ' vs. ' + peer + '.',
-            '這兩球的' + outcomeName.zh + '分別為 ' + actual + ' 與 ' + peer + '。'),
-          reason: coachingReasons[comparison.why], context: launchContext(comparison),
-          geometry: item.geometry.map(entry => ({ title: coachingNames[entry.field],
-            current: coachingComparison(entry.comparison, coachingNames[entry.field]),
-            reason: entry.basis === 'MODEL_COMPATIBLE'
-              ? pair('The measured changes agree in direction with the conditional swing-plane model.', '實測變化方向與有條件的揮桿平面模型相符。')
-              : pair('This geometry reading repeatedly changed alongside the impact reading.', '這項幾何讀值與擊球時的讀值多次一起變動。'),
-            goal: pair('Compare this reading with the same reference shot in your next session.', '下次用同一個對照球比較這項讀值。') })),
-        };
-      }) }));
-    return { coaching, coachingBoundaries: boundaries.map(boundary => {
-      const labels = boundary.factors.map(factor => coachingNames[factor]);
-      return { ...boundary, context: pair('Comparable evidence for ' + labels.map(label => label.en).join(', ')
-        + '. The shot comparisons leave their relative importance open.',
-      labels.map(label => label.zh).join('、') + '的證據相近，這些對照球無法分辨哪項更重要。') };
-    }) };
-  }
-
-  function build({ assessed, decision, clubs, context, duplicates, shotCount, readingFlags, landingPassRate, measurements = {} }) {
+  function build({ assessed, clubs, context, duplicates, shotCount, readingFlags, landingPassRate, goalMatchRate,
+    measurements, technical, physicsInputs, observed, ballFlight, detected }) {
     const hand = context.handedness;
-    const selected = [...decision.priorities, ...(decision.tieOptions ?? [])];
-    const views = selected.map(priority => presentationFor(priority, hand));
-    const display = window.Phase3AReport.buildReport({ ...assessed, priorities: views }, hand);
-    // The summary still describes only engine-selected results, even when ties exist.
-    const playerClubs = selected.length === decision.priorities.length ? display.clubs
-      : window.Phase3AReport.buildReport({ ...assessed, priorities: views.slice(0, decision.priorities.length) }, hand).clubs;
-    const cards = display.cards.slice(0, decision.priorities.length).map((card, index) => {
-      const { rank, rankStatus } = decision.priorities[index];
-      return { ...card, rank, rankStatus };
-    });
-    const reverse = new Map(decision.measurements.map(shot => [shot.shotId, shot]));
-    const clubViews = playerClubs.map(group => {
-      const assessedClub = assessed.clubs.find(item => item.club === group.club);
-      const club = clubs.find(item => item.club === group.club);
-      const assessment = assessedClub.assessments;
-      const consistency = assessment.consistency;
-      const strengths = [...(group.landingPassed ? [group.landing] : []), ...group.metGoals];
-      if (consistency.carry.status === 'PASS') strengths.push(pair('Carry distance stayed within its consistency tolerance.', '飛行距離維持在穩定度容許值內。'));
-      if (consistency.apex.status === 'PASS') strengths.push(pair('Flight height stayed within its consistency range.', '彈道高度維持在穩定度容許範圍內。'));
-      const strengthHighlights = strengthsFor(club, group, measurements[group.club] ?? {},
-        (decision.physicsInputs ?? []).filter(shot => club.rows.some(row => row.id === shot.id)), readingFlags);
-      const detected = decision.detected.find(item => item.club === group.club);
-      const findings = detected.problems.flatMap(item => {
-        const copy = observationCopy[item.kind];
-        if (!copy) return [];
-        const method = item.evidence.comparison?.method;
-        const basis = method === 'DIRECT_CURVE' ? pair('Based on tracked Curve.', '依據實測彎曲量。')
-          : method === 'BEND_PROXY' ? pair('Based on estimated start-to-landing bend.', '依據從起飛至落點的側向偏移估計。') : null;
-        return [basis ? join([copy, basis], ' ') : copy];
+    const display = window.Phase3AReport.buildReport({ ...assessed, priorities: [] },hand);
+    const reverse = new Map(observed.map(shot=>[shot.shotId,shot]));
+    const groups = [];
+    const clubViews = display.clubs.map(group=>{
+      const club = clubs.find(item=>item.club===group.club);
+      const assessedClub = assessed.clubs.find(item=>item.club===group.club);
+      const facts = technical[group.club];
+      const make = (...keys) => technicalFocus(group.club,keys,facts,club.rows.length);
+      const lowPoint = make('low_point');
+      const direct = [facts.low_point.pattern==='OUTSIDE_REFERENCE'&&lowPoint,make('impact_offset','impact_height')].filter(Boolean);
+      const other = [facts.low_point.pattern!=='OUTSIDE_REFERENCE'&&lowPoint,
+        ...['face_angle','path','aoa','dyn_loft','club_speed','swing_direction','swing_plane','swing_radius'].map(key=>make(key))].filter(Boolean);
+      const steadyFact = Object.entries(facts).find(([,fact])=>fact.consistency.status==='PASS'&&fact.pattern!=='OUTSIDE_REFERENCE');
+      const steady = steadyFact && (() => {
+        const [key,fact] = steadyFact, seen=metric(fact.consistency.maxDeviation,key), limit=metric(fact.consistency.tolerance,key);
+        return {club:group.club,key,current:pair(labels()[key].en+' ±'+seen.en,labels()[key].zh+' ±'+seen.zh),
+          goal:pair(labels()[key].en+' within ±'+limit.en,labels()[key].zh+'維持在 ±'+limit.zh+' 內')};
+      })();
+      groups.push({...flightFocus({...group,assessments:assessedClub.assessments},club,landingPassRate,goalMatchRate),direct,other,steady});
+      const clubProblems=detected.find(item=>item.club===group.club).problems;
+      const extra=clubProblems.flatMap(item=>{
+        const copy=observationCopy[item.kind],method=item.evidence.comparison?.method;
+        const basis=method==='DIRECT_CURVE'?pair('Based on tracked Curve.','依據實測彎曲量。')
+          :method==='BEND_PROXY'?pair('Based on estimated start-to-landing bend.','依據從起飛至落點的側向偏移估計。'):null;
+        return copy?[basis?join([copy,basis],' '):copy]:[];
       });
-      return { ...group, extra: [...group.extra, ...findings], strengths, strengthHighlights, charts: chartsFor(club, assessedClub, group, decision, hand),
-        coverage: measurementCoverage(club, reverse),
-      };
+      const carry=club.official.consistency.carry;
+      const distance=carry.count?pair('Carry averaged '+metric(carry.mean,'carry').en+' over '+carry.count+' shots.',
+        carry.count+' 球的平均飛行距離為 '+metric(carry.mean,'carry').zh+'。'):null;
+      return {...group,distance,extra:[...group.extra,...extra],
+        strengthHighlights:strengthsFor(club,group,measurements[group.club],physicsInputs.filter(shot=>shot.club===club.club),readingFlags),
+        charts:chartsFor(club,assessedClub,group,hand),coverage:measurementCoverage(club,reverse),technical:facts};
     });
-    const officialClubs = new Map(clubs.map(club => [club.club, club.official]));
-    const projected = selected.map((priority, index) => {
-      const card = display.cards[index];
-      const members = priority.members ?? [priority];
-      const linkedOfflineCheck = members.some(member => member.domain === 'landingAccuracy'
-        && officialClubs.get(member.club)?.consistency.offline.status === 'FAIL');
-      const technicalTypes = [...new Set([...(priority.formalTypes ?? []),
-        ...(linkedOfflineCheck ? ['CONSISTENCY_PROBLEM'] : [])])];
-      return {
-        technicalTypes,
-        id: priority.id, club: priority.club, rank: priority.rank, rankStatus: priority.rankStatus,
-        memberIds: priority.memberIds, shotIds: priority.shotIds,
-        level: priority.materiality.level, formalTypes: priority.formalTypes, title: card.title, summary: card.evidence,
-        constituentProblems: [...new Map(members.flatMap(member => (member.findings ?? [])
-          .filter(finding => finding.kind).map(finding => [finding.id, finding]))).values()],
-        outcomes: members.map(member => ({ name: outcomeNames[member.domain], values: performanceValues(member, landingPassRate) })).filter(item => item.values),
-        supporting: card.supporting,
-      };
-    });
-    const priorities = projected.slice(0, decision.priorities.length);
-    const tieOptions = projected.slice(priorities.length);
-    const coachingOptions = window.ReverseCoaching.analyze({ priorities: projected, clubs, ballFlight: decision.ballFlight,
-      measurements: decision.measurements, handedness: hand, minimumGroup: window.Phase3A.V1.minimumGroup });
-    const unresolved = decision.unresolvedAssessments.map(item => ({
-      id: item.id, club: item.club, name: outcomeNames[item.domain],
-      status: item.status,
-    }));
-    return { version: '2-C.1', decisionAuthority: 'V2-B', context, duplicates, shotCount, status: decision.status,
-      clubs: clubViews, cards, priorities, ...coachingFor(priorities, coachingOptions),
-      selectionMessage: statusCopy[decision.status] ?? null,
-      monitoring: decision.monitoring, unresolved, tieOptions, rankingIssue: decision.ranking.unresolved,
-      monitoringCount: decision.monitoring.length, tiedCandidates: decision.tiedCandidates.map(({ id, club, memberIds, materiality }) =>
-        ({ id, club, memberIds, level: materiality.level })),
-      remainingSelectionSlots: decision.remainingSelectionSlots, unresolvedAssessments: decision.unresolvedAssessments,
-      performanceProblems: decision.detected.flatMap(item => item.problems),
-      audit: { assessed, decision, clubs, readingFlags, ballFlight: decision.ballFlight, coachingOptions } };
+    return {context,duplicates,shotCount,clubs:clubViews,focus:chooseFocus(groups),notReady,
+      performanceProblems:detected.flatMap(item=>item.problems),audit:{assessed,clubs,readingFlags,physicsInputs,measurements:observed,ballFlight,detected}};
   }
-
-  window.AnalysisReport = Object.freeze({ build, coachingFor });
+  window.AnalysisReport = Object.freeze({build});
 })();
