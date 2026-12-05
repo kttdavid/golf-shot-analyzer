@@ -1,0 +1,24 @@
+# Phase 3B Reverse Coaching Analysis
+
+Baseline `ae2b7f5cc4e02b178142b16b20cb689968bd3f6c`.
+
+The browser first runs the existing CSV import, official assessments, Phase 3A detections and V2-B selection. Reverse coaching reads the resulting priorities, constituent findings, Phase 2 flight evidence and V2-A observations. The same handoff applies to ranked and unordered priorities. Boundary tie options have their evidence prepared for a later player choice and receive recommendations only after selection.
+
+## Evidence and selection
+
+- Start Line compares actual launch headings with Face Angle, Club Path and horizontal strike. Dynamic Lie is optional recorded context. The centered, local-face start envelope applies only when the inputs support that convention.
+- Curve keeps tracked displacement and estimated start-to-landing bend separate. Delivery changes are evaluated with V2-A D-Plane sensitivity where the local face and complete inputs allow it. The fallback checks the direction implied by measured face and path. Wood gear-effect evidence requires an independently measured, comparable spin axis, measured strike change and a compatible change in the measured-minus-calculated residual. Opposite-sign and same-sign residuals can both be relevant. No residual magnitude is converted into strike or gear effect. Landing uses distinct Start Line and Curve comparisons.
+- Height uses Launch Angle, Ball Speed and Spin Rate alongside observed Apex, independently of Carry. Vertical ball speed may corroborate a height comparison. It is never used as a Carry predictor.
+- Carry uses observed shot pairs. Transfer and speed are evaluated from paired Club Speed and Ball Speed. Driver Flight Efficiency uses the Phase 3A measured same-ball-speed peers and considers launch and spin together. Driver Energy Transfer retains the 1.45–1.50 reference and does not treat a lower Club Speed as a transfer deficit.
+- Each route uses the approved category scope. Repeated evidence requires distinct affected and comparison shots using the existing comparison-group minimum. Missing optional fields leave unaffected routes available. Circular, suspect and convention-incompatible measurements are excluded from the comparison that needs them. The geometry handoff uses measured readings from the same supporting pairs. A model-compatible change uses the applicable V2-A tangent or circular-arc method. An observational geometry comparison requires a repeatable co-movement and existing geometry consistency evidence. Both are explained in terms of the readings and their limitations.
+- A factor supported across more than one selected priority is shared when the measured improvement directions agree. If more than two factors qualify, shared opportunities and strict coverage of additional constituent findings can distinguish a subset. A remaining boundary tie can leave a factor slot empty. Every recommendation retains its supporting priority and finding IDs, comparison shot IDs, input readings and declared provenance.
+
+## Report contract
+
+`GolfAnalysis.analyzeCsv` adds a `coaching` collection to the existing report. Each recommendation has a factor, supported directions, priority IDs and bilingual views. `audit.coachingOptions` keeps the comparison evidence available for independent review and tie-choice rendering. The unchanged report sections show the focus, a measured example, why it matters and the next goal. A goal uses an applicable approved standard or an observed same-player comparison. Repeatability alone can support a goal to steady a reading. Flights, chart axes, tolerance calculations, materiality and priority ranking are unaffected.
+
+Examples from synthetic regression fixtures include improving strike-location repeatability for Carry and Energy Transfer together, comparing Dynamic Loft against an observed higher-launch Driver peer at the same ball speed, and reviewing Low Point Distance where the measured change is compatible with the circular-arc attack-angle comparison. These comparisons establish observed relationships under the stated conditions. They do not establish an isolated cause, an optimal delivery, or an expected gain. Single shots and sessions lacking usable comparison peers can retain their performance priorities with no technical recommendation.
+
+## Verification
+
+The unified CSV integration tests exercise face and path, both handednesses, independent spin and same-sign residuals, Curve Direction and Magnitude, separate landing routes, stable-Carry Apex variation, measured geometry, Energy Transfer, Flight Efficiency, shared recommendations, missing data, circular inputs, and the two-factor limit. They verify that switching off the coaching projection leaves official assessments, selected priorities and tie state identical. The existing numeric and 864-scenario regression suites run through `npm run check`.

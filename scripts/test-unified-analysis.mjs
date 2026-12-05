@@ -407,15 +407,16 @@ test("technical and next-session sections retain the selected outcome and biling
   assert.match(sections[2], /Current performance[\s\S]*Your goal/);
 });
 
-test("recorded swing geometry remains a measurement without a technical recommendation", () => {
+test("recorded swing geometry stays descriptive when its measurement convention is unverified", () => {
   const { context, document, analyze } = browser({ level: "low" });
   const rows = ironLow("E3").map((row, index) => ({
     ...row, carry: index === 8 ? 131 : index === 9 ? 129 : row.carry,
-    low_point_distance_convention: "target_forward_projection_positive_after_impact",
+    low_point_distance_convention: "",
   }));
   const model = analyze(toCsv(rows));
   const observation = model.audit.decision.measurements.find(row => row.shotId.startsWith(rows[0].shot + "|"));
-  assert.equal(observation.readings.lowPointDistance.value, rows[0].low_point_distance_in);
+  assert.equal(observation.readings.lowPointDistance.reported.value, rows[0].low_point_distance_in);
+  assert.equal(observation.readings.lowPointDistance.value, null);
   vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
   assert.match(document.getElementById("measurement-cards").innerHTML, /Swing geometry measurements[\s\S]*Low point distance/);
   assert.doesNotMatch(document.getElementById("bridge").innerHTML, /Related swing geometry|Low point distance/);
@@ -922,4 +923,178 @@ test("Driver Carry Consistency and Energy Transfer are both selected when they f
   assert.equal(competing.audit.decision.candidates.filter(item => item.status === "ELIGIBLE" && item.impactEstablished).length, 3);
   assert.equal(competing.rankingIssue, "UNRESOLVED_COMPARISON");
   assert.deepEqual(competing.priorities, []);
+});
+
+const coachingFactors = report => report.coaching.map(item => item.factor).sort();
+const witnesses = report => report.coaching.flatMap(item => item.evidence.flatMap(entry => entry.comparisons));
+
+test("reverse coaching separates face and path effects on Start Line, including mirrored swings", () => {
+  for (const [hand, mirror] of [["right", 1], ["left", -1]]) {
+    for (const factor of ["faceAngle", "clubPath"]) {
+      const rows = satisfactory(10, "7 Iron").map((row, i) => {
+        const side = (i < 5 ? -1 : 1) * mirror;
+        return { ...row, launch_direction_deg: side * 7.5,
+          face_angle_deg: factor === "faceAngle" ? side * 9 : 0,
+          club_path_deg: factor === "clubPath" ? side * 18 : 0,
+          dynamic_lie_deg: 62, offline: "", };
+      });
+      const model = browser({ hand }).analyze(toCsv(rows));
+      assert.deepEqual(model.priorities.map(item => item.id), ["7 Iron:startLineConsistency"]);
+      assert.deepEqual(coachingFactors(model), [factor]);
+      assert.ok(witnesses(model).every(item => item.readings.affected.dynamicLie.value === 62));
+      assert.ok(witnesses(model).every(item => item.route === "start" && !Object.hasOwn(item.readings.affected, "spinLoft")));
+    }
+  }
+});
+
+test("reverse coaching corroborates same-sign and opposite-sign Driver spin residuals with strike comparisons", () => {
+  for (const axis of [-4, 4]) for (const [hand, mirror] of [["right", 1], ["left", -1]]) {
+    const rows = satisfactory(10, "Driver").map((row, i) => ({
+      ...row, carry: 235, ball_speed_mph: 153 + i / 10, club_speed_mph: 104,
+      height_ft: 82, offline: "", spin_axis: (i < 5 ? -12 : axis) * mirror,
+      face_reference: "local", spin_axis_convention: "dplane_tilt", spin_axis_provenance: "measured",
+      spin_axis_independent_of_inputs: "true", face_angle_deg: -2 * mirror, club_path_deg: 1.2 * mirror,
+      attack_angle_deg: 2, dynamic_loft_deg: 17, impact_height_mm: 4,
+      impact_offset_mm: i < 5 ? 0 : -18,
+      curve_yd: (i < 5 ? -28 : axis < 0 ? -5 : 14) * mirror,
+      curve_source: "measured", curve_reference: "initial_launch_line",
+    }));
+    const model = browser({ hand }).analyze(toCsv(rows));
+    assert.deepEqual(coachingFactors(model), ["centeredness"]);
+    const evidence = witnesses(model).find(item => item.why === "CURVE_GEAR");
+    assert.ok(evidence);
+    const relevant = evidence.details.residuals.find(item => Math.abs(item.normalizedMeasuredValue) === 4);
+    assert.ok(relevant.independentEvidenceEligible);
+    assert.equal(Math.sign(relevant.calculated.value) === Math.sign(relevant.normalizedMeasuredValue), axis < 0);
+    assert.equal(Math.sign(relevant.residual), mirror);
+    assert.ok(model.coaching[0].evidence[0].findingIds.some(id => id.endsWith("CURVE_MAGNITUDE_INCONSISTENCY")));
+    if (axis > 0) assert.ok(model.coaching[0].evidence[0].findingIds.some(id => id.endsWith("CURVE_DIRECTION_INCONSISTENCY")));
+    const unsupported = browser({ hand }).analyze(toCsv(rows.map(row => ({ ...row, spin_axis_provenance: "calculated_by_device" }))));
+    assert.deepEqual(unsupported.priorities.map(item => item.id), model.priorities.map(item => item.id));
+    assert.deepEqual(unsupported.coaching, []);
+  }
+});
+
+test("landing retains separate Start Line and Curve comparisons on the selected priority", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, carry: 180, face_angle_deg: i < 6 ? 0 : 5, club_path_deg: 0,
+    offline: i < 6 ? 0 : 34, launch_direction_deg: i < 6 ? 0 : 4.2,
+    spin_axis: i < 6 ? 0 : 13, curve_yd: i < 6 ? 0 : 21,
+    curve_source: "tracked", curve_reference: "initial_launch_line",
+  }));
+  const model = browser().analyze(toCsv(rows));
+  assert.equal(model.priorities.length, 1);
+  assert.ok(model.priorities[0].memberIds.includes("7 Iron:landing"));
+  const landing = witnesses(model).filter(item => item.findingId.endsWith(":LANDING_ACCURACY"));
+  assert.deepEqual([...new Set(landing.map(item => item.route))].sort(), ["curve", "start"]);
+  assert.equal(landing.find(item => item.route === "curve").method, "DIRECT_CURVE");
+  const proxy = browser().analyze(toCsv(rows.map(row => ({ ...row, curve_yd: "" }))));
+  assert.ok(witnesses(proxy).some(item => item.method === "BEND_PROXY" && item.route === "curve"));
+  const missing = browser().analyze(toCsv(rows.map(row => ({ ...row, face_angle_deg: "", club_path_deg: "" }))));
+  assert.deepEqual(missing.priorities.map(item => item.id), model.priorities.map(item => item.id));
+  assert.deepEqual(missing.coaching, []);
+});
+
+test("Apex can recommend a measured focus with stable Carry and related circular geometry", () => {
+  const rows = ironLow("E3").map(row => ({ ...row, carry: 160,
+    low_point_distance_convention: "target_forward_projection_positive_after_impact" }));
+  const { analyze, context, document } = browser({ level: "low" });
+  const model = analyze(toCsv(rows));
+  assert.equal(model.audit.ballFlight[0].heightAndDistance.carryDistance.status, "PASS");
+  assert.ok(model.priorities.some(item => item.id === "7 Iron:apexConsistency"));
+  assert.deepEqual(coachingFactors(model), ["attackAngle", "dynamicLoft"]);
+  const attack = model.coaching.find(item => item.factor === "attackAngle");
+  const low = attack.evidence[0].geometry.find(item => item.field === "lowPointDistance");
+  assert.ok(low);
+  assert.equal(low.basis, "MODEL_COMPATIBLE");
+  assert.ok(low.comparison.modeled < 0);
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  assert.match(document.getElementById("bridge").innerHTML, /Related swing geometry[\s\S]*相關揮桿幾何/);
+  const withoutLoft = analyze(toCsv(rows.map(row => ({ ...row, dynamic_loft_deg: "", attack_angle_deg: "" }))));
+  assert.deepEqual(withoutLoft.coaching, []);
+  assert.deepEqual(withoutLoft.priorities.map(item => [item.id, item.rank, item.level]), model.priorities.map(item => [item.id, item.rank, item.level]));
+});
+
+test("Carry follows measured speed variation, including a passing delivery consistency result", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, carry: i < 5 ? 185 : 215, club_speed_mph: i < 5 ? 79 : 81,
+    ball_speed_mph: i < 5 ? 110 : 117, launch_angle_deg: 18, spin_rate_rpm: 5200, offline: i / 10,
+  }));
+  const model = browser().analyze(toCsv(rows));
+  assert.equal(model.audit.clubs[0].official.consistency.club_speed.status, "PASS");
+  assert.deepEqual(coachingFactors(model), []);
+  // Equal or stronger transfer on the short shots supports speed rather than loss of transfer.
+  const matchedTransfer = browser().analyze(toCsv(rows.map(row => ({
+    ...row, ball_speed_mph: row.club_speed_mph === 79 ? 114 : 116,
+  }))));
+  assert.deepEqual(coachingFactors(matchedTransfer), ["clubSpeed"]);
+  assert.ok(witnesses(matchedTransfer).every(item => item.why === "SPEED_CARRY"));
+});
+
+test("Driver Carry and Energy Transfer share one strike recommendation and keep both outcome identities", () => {
+  const rows = driverContact(false).rows.map((row, i) => ({ ...row, carry: i === 9 ? 215 : row.carry }));
+  const model = browser().analyze(toCsv(rows));
+  assert.deepEqual(model.priorities.map(item => item.id), ["Driver:carry", "Driver:energyTransfer"]);
+  assert.deepEqual(coachingFactors(model), ["centeredness"]);
+  assert.deepEqual(model.coaching[0].priorityIds, ["Driver:carry", "Driver:energyTransfer"]);
+  assert.ok(witnesses(model).some(item => item.route === "energy" && item.approvedGoal[0] === 1.45));
+  const neutral = browser().analyze(toCsv(rows.map(row => ({
+    ...row, impact_offset_mm: 0, impact_height_mm: 4,
+  }))));
+  assert.deepEqual(neutral.priorities.map(item => [item.id, item.rank, item.level]), model.priorities.map(item => [item.id, item.rank, item.level]));
+  assert.deepEqual(neutral.coaching, []);
+});
+
+test("Driver flight efficiency uses the approved measured peer comparisons, not an optimal-flight target", () => {
+  const rows = satisfactory(10, "Driver").map((row, i) => ({
+    ...row, carry: i < 5 ? 202 + i : 242 + i, ball_speed_mph: 145, club_speed_mph: 100,
+    launch_angle_deg: i < 5 ? 9 : 14, spin_rate_rpm: i < 5 ? 3400 : 2400,
+    dynamic_loft_deg: i < 5 ? 11 : 17, attack_angle_deg: 2,
+  }));
+  const model = browser().analyze(toCsv(rows));
+  assert.deepEqual(coachingFactors(model), ["dynamicLoft"]);
+  const comparison = witnesses(model).find(item => item.route === "flightEfficiency");
+  assert.ok(comparison);
+  assert.equal(comparison.readings.affected.ballSpeed.value, comparison.readings.reference.ballSpeed.value);
+  assert.equal(comparison.readings.affected.spinRate.value, 3400);
+  assert.equal(comparison.readings.reference.launchAngle.value, 14);
+  assert.match(model.coaching[0].views[0].goal.en, /your own reference shot/);
+});
+
+test("reverse coaching leaves all official decisions intact and withholds unsupported technical selections", () => {
+  const rows = driverContact(false).rows.map((row, i) => ({ ...row, carry: i === 9 ? 215 : row.carry }));
+  const app = browser();
+  const enabled = app.analyze(toCsv(rows));
+  vm.runInContext("window.ReverseCoaching = { analyze: () => [], selectFor: () => [] };", app.context);
+  const without = app.analyze(toCsv(rows));
+  for (const key of ["assessed", "decision", "clubs", "ballFlight"]) assert.deepEqual(enabled.audit[key], without.audit[key]);
+  for (const key of ["priorities", "performanceProblems", "tieOptions", "cards", "remainingSelectionSlots"]) {
+    assert.deepEqual(enabled[key], without[key]);
+  }
+
+  const { context } = browser();
+  const options = [
+    { priorityId: "p", club: "Driver", factor: "faceAngle", directions: [], comparisons: [], findingIds: ["a", "b"] },
+    { priorityId: "p", club: "Driver", factor: "clubPath", directions: [], comparisons: [], findingIds: ["a"] },
+    { priorityId: "p", club: "Driver", factor: "centeredness", directions: [], comparisons: [], findingIds: ["b"] },
+  ];
+  context.options = options;
+  const select = () => JSON.parse(vm.runInContext("JSON.stringify(window.ReverseCoaching.selectFor([{ id: 'p' }], options))", context));
+  assert.deepEqual(select().map(item => item.factor), ["faceAngle"]);
+  options[1].findingIds.push("c");
+  assert.deepEqual(select().map(item => item.factor), ["faceAngle", "clubPath"]);
+});
+
+test("declared circular data and conflicting face references cannot support a start recommendation", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, launch_direction_deg: i < 5 ? -8 : 8, face_angle_deg: i < 5 ? -8 : 8,
+    face_angle_depends_on: "launch_direction",
+  }));
+  const circular = browser().analyze(toCsv(rows));
+  assert.ok(circular.priorities.length);
+  assert.deepEqual(circular.coaching, []);
+  const conflict = browser().analyze(toCsv(rows.map(row => ({
+    ...row, face_angle_depends_on: "", face_angle_reference: "center", face_reference: "local",
+  }))));
+  assert.deepEqual(conflict.coaching, []);
 });

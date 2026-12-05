@@ -6,6 +6,7 @@
     launch: ['launchAngle', 'deg'], spin: ['spinRate', 'rpm'], ball_speed: ['ballSpeed', 'mph'],
     club_speed: ['clubSpeed', 'mph'], smash: ['smashFactor', 'ratio'], path: ['clubPath', 'deg', 'target_line_yaw'],
     aoa: ['attackAngle', 'deg', 'impact_elevation'], face_angle: ['faceAngle', 'deg'], dyn_loft: ['dynamicLoft', 'deg'],
+    dynamic_lie: ['dynamicLie', 'deg'],
     f2p: ['faceToPath', 'deg'], spin_loft: ['spinLoft', 'deg'], impact_offset: ['strikeOffset', 'mm'],
     impact_height: ['strikeHeight', 'mm'], swing_dir: ['swingDirection', 'deg'], swing_plane: ['swingPlane', 'deg'],
     swing_radius: ['swingRadius', 'in'], low_point: ['lowPointDistance', 'in'], phase: ['phase', 'deg'],
@@ -48,6 +49,10 @@
   const affirmed = value => ['true', '1', 'yes'].includes(normalized(value));
 
   function readHeaderValue(field, row, raw) {
+    if (field === 'dynamic_lie') {
+      const key = ['dynamic_lie_deg', 'dynamic_lie'].find(key => numeric(raw[key]) != null);
+      return key ? { value: numeric(raw[key]), field: key } : null;
+    }
     if (field === 'phase') {
       const key = ['phase', 'phase_deg', 'arc_phase', 'arc_phase_deg'].find(key => numeric(raw[key]) != null);
       return key ? { value: numeric(raw[key]), field: key } : null;
