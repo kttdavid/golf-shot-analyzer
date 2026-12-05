@@ -196,6 +196,9 @@
 
     function project(selected) {
       const { priorities, userChoiceIds, availableSlots } = selected;
+      const { coaching, coachingBoundaries } = userChoiceIds.length
+        ? window.AnalysisReport.coachingFor(priorities, model.audit.coachingOptions) : model;
+      const coachingShown = new Map(coaching.map(item => [item.id, priorities.find(priority => item.priorityIds.includes(priority.id))?.id]));
       get('p2').dataset.userPriorityChoices = JSON.stringify(userChoiceIds);
       get('report-transition').hidden = priorities.length === 0;
       get('sum').innerHTML = model.clubs.map(group => summary(group, priorities)).join('');
@@ -204,10 +207,11 @@
         + para(whyOutcome(priority),'mut') + priority.outcomes.map(outcomeValues).join('')
         + '</article>').join('') + (model.status === 'UNRESOLVED' && !model.tieOptions.length && issue
           ? para(issue,'report-state') : '') : para(issue,'report-state');
-      get('bridge').innerHTML = priorities.length ? priorities.map(technical).join('')
+      get('bridge').innerHTML = priorities.length ? priorities.map(priority => technical(priority, coaching, coachingShown,
+        coachingBoundaries.find(item => item.priorityId === priority.id))).join('')
         : para(pair('Recorded measurements are available below.', '下方可查看本次記錄的量測。'),'report-state');
       get('recap').innerHTML = h('h2',pair('Your next-session focus','下次練習重點'))
-        + (priorities.length ? priorities.map(recap).join('') : para(model.status === 'SATISFACTORY'
+        + (priorities.length ? priorities.map(priority => recap(priority, coaching, coachingShown)).join('') : para(model.status === 'SATISFACTORY'
           ? model.clubs.flatMap(group => group.strengthHighlights)[0]?.evidence ?? issue : issue))
         + para(pair('Keep the next session comparable so you can see what holds up shot to shot.',
           '下次用相同條件練習，觀察哪些表現能一球接一球地重現。'),'recap-close');
@@ -222,19 +226,35 @@
       decorate();
     }
 
-    function technical(priority) {
+    function technical(priority, coaching, shown, boundary) {
       const formal = priority.technicalTypes.filter(type => types[type]).map(type => types[type]);
+      const linked = coaching.filter(item => item.priorityIds.includes(priority.id));
       return '<article class="card technical-card" data-priority-id="' + attr(priority.id) + '">' + para(heading(priority),'report-kicker')
         + clubHeading(priority.club) + h('h3',priority.title) + (formal.length ? para(pair(formal.map(item => item.en).join(' · '),
           formal.map(item => item.zh).join(' · ')),'mut') : '')
         + h('h4',pair('Observed performance','實測表現'),'technical-label')
-        + para(priority.summary) + list(priority.supporting) + '</article>';
+        + para(priority.summary) + list(priority.supporting)
+        + linked.map(item => {
+          const view = item.views.find(view => view.priorityId === priority.id);
+          const shared = item.priorityIds.length > 1;
+          const first = shown.get(item.id) === priority.id;
+          return h('h4', first ? item.title : pair('Shared focus · ' + item.title.en, '共同重點 · ' + item.title.zh), 'technical-label')
+            + (shared && first ? para(pair('This focus also supports your other priority.', '這項重點也有助於另一個改善目標。'),'mut') : '')
+            + para(view.reason) + para(view.evidence) + para(view.context, 'mut')
+            + (first || view.performanceGoal ? values(view.current, view.goal) : para(view.current, 'mut')) + para(view.performanceGoal, 'mut')
+            + view.geometry.map(geometry => h('h4', pair('Related swing geometry · ' + geometry.title.en, '相關揮桿幾何 · ' + geometry.title.zh), 'technical-label')
+              + para(geometry.reason) + values(geometry.current, geometry.goal)).join('');
+        }).join('') + para(boundary?.context, 'mut') + (linked.length ? para(pair('Shot comparisons show what changed together. Other factors may also matter.',
+          '球與球的對照顯示哪些數據一起變動，也可能還有其他影響因素。'), 'mut') : '') + '</article>';
     }
 
-    function recap(priority) {
+    function recap(priority, coaching, shown) {
       return '<article class="recap-item" data-priority-id="' + attr(priority.id) + '">' + para(heading(priority),'report-kicker')
         + clubHeading(priority.club) + h('h3',priority.title)
-        + priority.outcomes.map(outcomeValues).join('') + '</article>';
+        + priority.outcomes.map(outcomeValues).join('') + coaching.filter(item => shown.get(item.id) === priority.id).map(item => {
+          const view = item.views.find(view => view.priorityId === priority.id);
+          return h('h4', item.title) + para(view.goal);
+        }).join('') + '</article>';
     }
 
     const tieChoices = get('tie-choices');

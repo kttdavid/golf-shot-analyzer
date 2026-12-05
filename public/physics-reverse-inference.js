@@ -8,7 +8,7 @@
   const provenanceKinds = ['measured', 'calculated_by_device', 'derived_by_app', 'unknown'];
   const horizontal = ['clubPath', 'faceAngle', 'launchDirection', 'spinAxis', 'dPlaneTilt', 'swingDirection', 'offline'];
   const units = {
-    clubPath: 'deg', faceAngle: 'deg', attackAngle: 'deg', dynamicLoft: 'deg', spinLoft: 'deg',
+    clubPath: 'deg', faceAngle: 'deg', attackAngle: 'deg', dynamicLoft: 'deg', dynamicLie: 'deg', spinLoft: 'deg',
     faceToPath: 'deg', launchDirection: 'deg', launchAngle: 'deg', spinAxis: 'deg', dPlaneTilt: 'deg',
     swingDirection: 'deg', swingPlane: 'deg', phase: 'deg', strikeOffset: 'mm', strikeHeight: 'mm',
     clubSpeed: 'mph', ballSpeed: 'mph', spinRate: 'rpm', carry: 'yd', offline: 'yd', apex: 'ft', smashFactor: 'ratio',
