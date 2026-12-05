@@ -954,7 +954,7 @@ test("reverse coaching corroborates same-sign and opposite-sign Driver spin resi
       height_ft: 82, offline: "", spin_axis: (i < 5 ? -12 : axis) * mirror,
       face_reference: "local", spin_axis_convention: "dplane_tilt", spin_axis_provenance: "measured",
       spin_axis_independent_of_inputs: "true", face_angle_deg: -2 * mirror, club_path_deg: 1.2 * mirror,
-      attack_angle_deg: 2, dynamic_loft_deg: 17, impact_height_mm: 4,
+      attack_angle_deg: 2, dynamic_loft_deg: 17, impact_height_mm: i < 5 ? 4 : 5,
       impact_offset_mm: i < 5 ? 0 : -18,
       curve_yd: (i < 5 ? -28 : axis < 0 ? -5 : 14) * mirror,
       curve_source: "measured", curve_reference: "initial_launch_line",
@@ -996,7 +996,8 @@ test("landing retains separate Start Line and Curve comparisons on the selected 
 });
 
 test("Apex can recommend a measured focus with stable Carry and related circular geometry", () => {
-  const rows = ironLow("E3").map(row => ({ ...row, carry: 160,
+  const rows = ironLow("E3").map((row, i) => ({ ...row, carry: 160, ball_speed_mph: i < 8 ? row.ball_speed_mph : 109,
+    spin_rate_rpm: i < 8 ? 5500 : 4700,
     low_point_distance_convention: "target_forward_projection_positive_after_impact" }));
   const { analyze, context, document } = browser({ level: "low" });
   const model = analyze(toCsv(rows));
@@ -1008,6 +1009,8 @@ test("Apex can recommend a measured focus with stable Carry and related circular
   assert.ok(low);
   assert.equal(low.basis, "MODEL_COMPATIBLE");
   assert.ok(low.comparison.modeled < 0);
+  assert.ok(witnesses(model).some(item => item.route === "height"
+    && ["launch", "speed", "spin"].every(key => Math.abs(item.details.flightChanges?.[key]) > 0)));
   vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
   assert.match(document.getElementById("bridge").innerHTML, /Related swing geometry[\s\S]*相關揮桿幾何/);
   const withoutLoft = analyze(toCsv(rows.map(row => ({ ...row, dynamic_loft_deg: "", attack_angle_deg: "" }))));
@@ -1022,7 +1025,10 @@ test("Carry follows measured speed variation, including a passing delivery consi
   }));
   const model = browser().analyze(toCsv(rows));
   assert.equal(model.audit.clubs[0].official.consistency.club_speed.status, "PASS");
-  assert.deepEqual(coachingFactors(model), []);
+  assert.deepEqual(coachingFactors(model), ["clubSpeed"]);
+  const { clubSpeedTerm, transferTerm } = witnesses(model)[0].details.breakdown;
+  assert.ok(clubSpeedTerm < 0 && transferTerm < 0);
+  assert.ok(Math.abs(clubSpeedTerm + transferTerm - (110 - 117)) < 1e-10);
   // Equal or stronger transfer on the short shots supports speed rather than loss of transfer.
   const matchedTransfer = browser().analyze(toCsv(rows.map(row => ({
     ...row, ball_speed_mph: row.club_speed_mph === 79 ? 114 : 116,
@@ -1038,6 +1044,9 @@ test("Driver Carry and Energy Transfer share one strike recommendation and keep 
   assert.deepEqual(coachingFactors(model), ["centeredness"]);
   assert.deepEqual(model.coaching[0].priorityIds, ["Driver:carry", "Driver:energyTransfer"]);
   assert.ok(witnesses(model).some(item => item.route === "energy" && item.approvedGoal[0] === 1.45));
+  const transferView = model.coaching[0].views.find(view => view.priorityId === "Driver:energyTransfer");
+  assert.match(transferView.goal.en, /horizontal strike spot.*\(0 mm\)/);
+  assert.match(transferView.performanceGoal.en, /1\.45–1\.5/);
   const neutral = browser().analyze(toCsv(rows.map(row => ({
     ...row, impact_offset_mm: 0, impact_height_mm: 4,
   }))));
@@ -1065,7 +1074,7 @@ test("reverse coaching leaves all official decisions intact and withholds unsupp
   const rows = driverContact(false).rows.map((row, i) => ({ ...row, carry: i === 9 ? 215 : row.carry }));
   const app = browser();
   const enabled = app.analyze(toCsv(rows));
-  vm.runInContext("window.ReverseCoaching = { analyze: () => [], selectFor: () => [] };", app.context);
+  vm.runInContext("window.ReverseCoaching = { ...window.ReverseCoaching, analyze: () => [] };", app.context);
   const without = app.analyze(toCsv(rows));
   for (const key of ["assessed", "decision", "clubs", "ballFlight"]) assert.deepEqual(enabled.audit[key], without.audit[key]);
   for (const key of ["priorities", "performanceProblems", "tieOptions", "cards", "remainingSelectionSlots"]) {
@@ -1097,4 +1106,98 @@ test("declared circular data and conflicting face references cannot support a st
     ...row, face_angle_depends_on: "", face_angle_reference: "center", face_reference: "local",
   }))));
   assert.deepEqual(conflict.coaching, []);
+});
+
+test("larger Club Path variation can matter even when Face Angle moves with Start Line", () => {
+  for (const [hand, mirror] of [["right", 1], ["left", -1]]) {
+    const rows = satisfactory(10, "7 Iron").map((row, i) => {
+      const side = (i < 5 ? -1 : 1) * mirror;
+      return { ...row, face_angle_deg: side * 5, club_path_deg: side * 14, launch_direction_deg: side * 8,
+        face_reference: "local", centered_contact: true, offline: "" };
+    });
+    const model = browser({ hand }).analyze(toCsv(rows));
+    assert.deepEqual(coachingFactors(model), ["clubPath", "faceAngle"]);
+    assert.ok(witnesses(model).filter(item => item.field === "clubPath").every(({ details }) =>
+      Math.abs(details.pathChange) > Math.abs(details.startChange) && Math.abs(details.startChange) > Math.abs(details.faceChange)));
+  }
+});
+
+test("ordinary Driver CSV supports an observational strike and delivery comparison without creating a D-Plane residual", () => {
+  const rows = satisfactory(10, "Driver").map((row, i) => ({
+    ...row, carry: 235, ball_speed_mph: 152 + i / 10, club_speed_mph: 104, offline: "",
+    spin_axis: i < 5 ? -12 : 9, face_to_path_deg: i < 5 ? -3.2 : -2.2,
+    face_angle_deg: i < 5 ? -2 : -1, club_path_deg: 1.2, attack_angle_deg: 2, dynamic_loft_deg: 17,
+    spin_loft_deg: i < 5 ? 15.4 : 15.2, impact_height_mm: i < 5 ? 4 : 5, impact_offset_mm: i < 5 ? 0 : -18,
+    curve_yd: i < 5 ? -28 : 15, curve_source: "tracked", curve_reference: "initial_launch_line",
+  }));
+  const ordinary = browser().analyze(toCsv(rows));
+  assert.deepEqual(coachingFactors(ordinary), ["centeredness", "faceAngle"]);
+  const strike = witnesses(ordinary).find(item => item.why === "CURVE_CONTACT_OBSERVED");
+  assert.equal(strike.support, "OBSERVED_RELATIONSHIP");
+  assert.equal(strike.details.residuals, undefined);
+  assert.ok(strike.details.contexts.every(item => item.faceToPathSource === "REPORTED"
+    && item.axisSource === "REPORTED_CONTEXT_ONLY" && item.spinLoft > 0));
+  assert.ok(witnesses(ordinary).every(item => item.support === "OBSERVED_RELATIONSHIP"));
+  const basicCsv = browser().analyze(toCsv(rows.map(({ curve_yd, curve_source, curve_reference, ...row }) => ({
+    ...row, launch_direction_deg: 0, offline: curve_yd,
+  }))));
+  assert.ok(witnesses(basicCsv).some(item => item.why === "CURVE_CONTACT_OBSERVED" && item.method === "BEND_PROXY"));
+  const mirrored = browser({ hand: "left" }).analyze(toCsv(rows.map(row => ({ ...row,
+    spin_axis: -row.spin_axis, face_to_path_deg: -row.face_to_path_deg, face_angle_deg: -row.face_angle_deg,
+    club_path_deg: -row.club_path_deg, curve_yd: -row.curve_yd,
+  }))));
+  assert.deepEqual(coachingFactors(mirrored), coachingFactors(ordinary));
+
+  const verified = browser().analyze(toCsv(rows.map(row => ({ ...row, face_reference: "local",
+    spin_axis_provenance: "measured", spin_axis_convention: "dplane_tilt", spin_axis_independent_of_inputs: "true",
+  }))));
+  assert.deepEqual(coachingFactors(verified), ["centeredness", "faceAngle"]);
+  assert.ok(witnesses(verified).some(item => item.why === "CURVE_GEAR" && item.support === "MEASURED_RESPONSE"));
+
+  const unverified = browser().analyze(toCsv(rows.map(row => ({ ...row, spin_axis_convention: "incompatible", face_angle_deg: -2 }))));
+  assert.ok(!coachingFactors(unverified).includes("centeredness"));
+});
+
+test("iron strike location can inform Start Line without implying a wood bulge response", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, launch_direction_deg: i < 5 ? 0 : 10, face_angle_deg: .4, club_path_deg: 1.2,
+    impact_offset_mm: i < 5 ? 1 : -14, impact_height_mm: 2, offline: "",
+  }));
+  const model = browser({ level: "low" }).analyze(toCsv(rows));
+  assert.deepEqual(coachingFactors(model), ["centeredness"]);
+  assert.ok(witnesses(model).every(item => item.why === "START_CONTACT" && item.support === "OBSERVED_RELATIONSHIP"));
+  const missing = browser({ level: "low" }).analyze(toCsv(rows.map(row => ({ ...row, impact_offset_mm: "" }))));
+  assert.deepEqual(missing.coaching, []);
+});
+
+test("three relevant factors can be distinguished by measured support when all launch readings vary", () => {
+  const rows = satisfactory(10, "7 Iron").map((row, i) => ({
+    ...row, carry: i < 5 ? 140 : 170, club_speed_mph: i < 5 ? 79 : 81,
+    ball_speed_mph: i < 5 ? 105 : 115, launch_angle_deg: i < 5 ? 16 : 19,
+    spin_rate_rpm: i < 5 ? 6200 : 5000, dynamic_loft_deg: i < 5 ? 21 : 23,
+    attack_angle_deg: i < 5 ? -8 : -3, face_angle_deg: 0, club_path_deg: 0,
+    face_reference: "local", offline: i / 10,
+  }));
+  const model = browser().analyze(toCsv(rows));
+  assert.deepEqual(model.audit.coachingOptions.map(item => item.factor).sort(), ["attackAngle", "clubSpeed", "dynamicLoft"]);
+  assert.deepEqual(coachingFactors(model), ["attackAngle", "clubSpeed"]);
+  const speed = witnesses(model).find(item => item.why === "SPEED_CARRY");
+  assert.ok(["launch", "speed", "spin"].every(field => speed.details.flightChanges[field] !== 0));
+  const attack = witnesses(model).find(item => item.why === "SPIN_LOFT");
+  assert.equal(attack.support, "MEASURED_RESPONSE");
+  assert.equal(model.coachingBoundaries.length, 0);
+});
+
+test("an irreducible three-factor tie leaves a bilingual observation alongside the outcome", () => {
+  const { context } = browser();
+  context.options = ["faceAngle", "clubPath", "centeredness"].map(factor => ({
+    club: "Driver", factor, priorityId: "p", comparisons: [], directions: [], findingIds: ["a"],
+  }));
+  const projected = JSON.parse(vm.runInContext("JSON.stringify(window.AnalysisReport.coachingFor([{ id: 'p' }], options))", context));
+  assert.deepEqual(projected.coaching, []);
+  const [boundary] = projected.coachingBoundaries;
+  assert.deepEqual(boundary.factors, ["centeredness", "clubPath", "faceAngle"]);
+  assert.equal(boundary.availableSlots, 2);
+  assert.match(boundary.context.en, /Comparable evidence/);
+  assert.match(boundary.context.zh, /證據相近/);
 });

@@ -273,16 +273,18 @@
   };
   const coachingReasons = {
     START_FACE: pair('The face angle moved with the measured start line.', '桿面角度與實測起飛方向同向變動。'),
-    START_PATH: pair('The start line moved with club path while the face did not move in the same direction.', '起飛方向隨桿頭路徑變動，桿面角度未朝同一方向改變。'),
-    START_CONTACT: pair('The start line moved with the strike location while face and path stayed the same.', '桿面角度與桿頭路徑相同時，起飛方向隨擊球點改變。'),
+    START_PATH: pair('The measured start-line change extended beyond the face-angle change toward the club-path change.', '實測起飛方向的變化超過桿面角度的變化，並朝桿頭路徑的變化方向移動。'),
+    START_CONTACT: pair('Start line and strike location varied together on shots with similar face and path readings.', '在桿面與路徑讀值相近的擊球中，起飛方向與擊球點一同變動。'),
     CURVE_DELIVERY: pair('The delivery change is consistent with the observed difference in curve.', '擊球時的桿頭條件變化與觀察到的彎曲差異相符。'),
     CURVE_GEAR: pair('The strike location and measured spin-axis difference fit a gear-effect contribution under the centered-contact comparison.', '擊球點與實測旋轉軸的差異符合齒輪效應可能有影響的情況。比較採用中心擊球模型。'),
+    CURVE_CONTACT_OBSERVED: pair('Strike location moved with the recorded spin axis and curve in these comparisons.', '在這些對照球中，擊球點與記錄的旋轉軸及球路彎曲一同變動。'),
     VERTICAL_LAUNCH: pair('This reading moved with launch angle on the compared shots.', '這項讀值在對照球中與起飛仰角同向變動。'),
-    VERTICAL_CONTACT: pair('Launch angle differed with vertical strike location at the same recorded loft and attack angle.', '記錄的動態桿面仰角與攻角相同時，起飛仰角隨垂直擊球點改變。'),
+    VERTICAL_CONTACT: pair('Launch angle and vertical strike location varied together in these comparisons.', '在這些對照球中，起飛仰角與垂直擊球點一同變動。'),
     TRANSFER_CONTACT: pair('Contact was farther from centre where less club speed transferred to ball speed.', '桿頭速度轉換為球速的效率較低時，擊球點也更偏離桿面中心。'),
     OBLIQUE_TRANSFER: pair('The calculated spin loft and measured speed transfer changed in physically compatible directions.', '計算的旋轉仰角與實測速度轉換效率的變化在物理上相符。'),
     SPEED_CARRY: pair('Club speed and ball speed moved with measured carry in these comparisons.', '在這些對照中，桿頭速度與球速都隨實測飛行距離變動。'),
     SPIN_LOFT: pair('The calculated spin-loft change is consistent with the observed spin-rate difference.', '計算的旋轉仰角變化與實測轉速差異相符。'),
+    SPIN_LOFT_OBSERVED: pair('This reading changed alongside the reported spin loft and spin rate.', '這項讀值與記錄的旋轉仰角及轉速一同變動。'),
     SPIN_CONTACT: pair('The vertical strike and spin-rate readings moved in a direction consistent with vertical gear effect.', '垂直擊球點與轉速的變化方向符合垂直齒輪效應。'),
   };
   const coachingMetrics = {
@@ -319,11 +321,29 @@
       return pair('Measured spin axis / calculated centered-contact tilt · ' + first + ' vs. ' + second + '.',
         '實測旋轉軸 ／ 中心擊球模型計算傾角 · ' + first + ' 與 ' + second + '。');
     }
+    if (comparison.route === 'curve' && comparison.support === 'OBSERVED_RELATIONSHIP' && comparison.details.contexts) {
+      const contexts = comparison.details.contexts;
+      const readings = [['axis', pair('Spin axis', '旋轉軸')], ['faceToPath', pair('Face-to-path', '桿面與路徑差')],
+        ['spinLoft', pair('Spin loft', '旋轉仰角')]].flatMap(([field, label]) => {
+        if (!contexts.every(item => Number.isFinite(item[field]))) return [];
+        const angle = contexts.map(item => numeric(item[field]) + '°').join(' / ');
+        return [pair(label.en + ' ' + angle, label.zh + ' ' + angle)];
+      });
+      return readings.length ? pair('Shot context · ' + readings.map(item => item.en).join(' · ') + '.',
+        '對照球數據 · ' + readings.map(item => item.zh).join(' · ') + '。') : null;
+    }
+    if (comparison.why === 'SPEED_CARRY') {
+      const { clubSpeedTerm, transferTerm } = comparison.details.breakdown;
+      const show = n => (n > 0 ? '+' : '') + numeric(n) + ' mph';
+      return pair('Ball-speed difference by calculation · Club speed ' + show(clubSpeedTerm) + ' · Smash factor ' + show(transferTerm) + '.',
+        '球速差異的計算分解 · 桿頭速度 ' + show(clubSpeedTerm) + ' · 擊球效率 ' + show(transferTerm) + '。');
+    }
     return null;
   }
 
   function coachingFor(priorities, options) {
-    return window.ReverseCoaching.selectFor(priorities, options).map(recommendation => ({ ...recommendation,
+    const { recommendations, boundaries } = window.ReverseCoaching.selectionFor(priorities, options);
+    const coaching = recommendations.map(recommendation => ({ ...recommendation,
       title: coachingNames[recommendation.factor],
       views: recommendation.evidence.map(item => {
         const comparison = item.comparison;
@@ -334,12 +354,14 @@
         const repeat = comparison.route !== 'flightEfficiency'
           && item.directions.find(({ field }) => field === comparison.field)?.direction === 'REPEAT';
         const reference = numeric(comparison.peer) + displayUnit(comparison.unit);
-        const goal = comparison.approvedGoal ? pair('Work toward the existing Driver smash-factor reference of ' + comparison.approvedGoal.join('–') + '.',
-          '以現有的一號木擊球效率參考範圍 ' + comparison.approvedGoal.join('–') + ' 為目標。')
+        const performanceGoal = comparison.approvedGoal && pair('Driver smash-factor reference ' + comparison.approvedGoal.join('–') + '.',
+          '一號木擊球效率參考範圍 ' + comparison.approvedGoal.join('–') + '。');
+        const goal = comparison.approvedGoal ? pair('Move ' + label.en.toLowerCase() + ' toward your higher-transfer comparison reading (' + reference + ').',
+          '讓' + label.zh + '接近擊球效率較高的對照球讀值（' + reference + '）。')
           : repeat ? pair('Make ' + label.en.toLowerCase() + ' more repeatable and compare the resulting ball flight.', '提高' + label.zh + '的穩定度，再比較球路。')
             : pair('Work toward the reading from your own reference shot (' + reference + ') and compare the ball flight.',
               '試著接近你自己對照球的讀值（' + reference + '），再比較球路。');
-        return { priorityId: item.priorityId, current: coachingComparison(comparison, label), goal,
+        return { priorityId: item.priorityId, current: coachingComparison(comparison, label), goal, performanceGoal,
           evidence: pair(outcomeName.en + ' on those shots ' + actual + ' vs. ' + peer + '.',
             '這兩球的' + outcomeName.zh + '分別為 ' + actual + ' 與 ' + peer + '。'),
           reason: coachingReasons[comparison.why], context: launchContext(comparison),
@@ -351,6 +373,12 @@
             goal: pair('Compare this reading with the same reference shot in your next session.', '下次用同一個對照球比較這項讀值。') })),
         };
       }) }));
+    return { coaching, coachingBoundaries: boundaries.map(boundary => {
+      const labels = boundary.factors.map(factor => coachingNames[factor]);
+      return { ...boundary, context: pair('Comparable evidence for ' + labels.map(label => label.en).join(', ')
+        + '. The shot comparisons leave their relative importance open.',
+      labels.map(label => label.zh).join('、') + '的證據相近，這些對照球無法分辨哪項更重要。') };
+    }) };
   }
 
   function build({ assessed, decision, clubs, context, duplicates, shotCount, readingFlags, landingPassRate, measurements = {} }) {
@@ -417,7 +445,7 @@
       status: item.status,
     }));
     return { version: '2-C.1', decisionAuthority: 'V2-B', context, duplicates, shotCount, status: decision.status,
-      clubs: clubViews, cards, priorities, coaching: coachingFor(priorities, coachingOptions),
+      clubs: clubViews, cards, priorities, ...coachingFor(priorities, coachingOptions),
       selectionMessage: statusCopy[decision.status] ?? null,
       monitoring: decision.monitoring, unresolved, tieOptions, rankingIssue: decision.ranking.unresolved,
       monitoringCount: decision.monitoring.length, tiedCandidates: decision.tiedCandidates.map(({ id, club, memberIds, materiality }) =>
