@@ -54,6 +54,7 @@
     const clubHeading = club => model.clubs.length > 1 && club ? '<h4 class="report-club">' + esc(club) + '</h4>' : '';
     const heading = priority => priority.source === 'user-choice' ? pair('Your choice', '你選擇的重點')
       : priority.rank ? pair('Priority ' + String(priority.rank).padStart(2, '0'), '優先重點 ' + String(priority.rank).padStart(2, '0'))
+        : priority.rankStatus === 'UNORDERED' ? pair('Selected priority · order undetermined', '已選重點 · 先後順序未定')
         : pair('Equal-standing priority', '同等優先重點');
     const whyOutcome = priority => priority.memberIds.some(id => id.endsWith(':landing'))
       ? pair('A tighter finish makes it easier to keep shots in your intended landing area.', '落點更集中，有助於把球留在預定區域。')
@@ -66,7 +67,9 @@
       + para(outcome.values.note) + para(outcome.values.method);
     const issue = rankingIssues[model.rankingIssue] ?? (model.unresolved.some(item => item.status === 'UNRESOLVED_MATERIALITY')
       ? pair('A finding is present, and its performance impact has no approved quantitative assessment.',
-        '已有觀察結果，但其表現影響目前沒有核准的量化評估方式。') : states[model.status] ?? model.selectionMessage);
+        '已有觀察結果，但其表現影響目前沒有核准的量化評估方式。')
+      : model.unresolved.some(item => item.status === 'PERFORMANCE_IMPACT_NOT_ESTABLISHED')
+        ? rankingIssues.PERFORMANCE_IMPACT_NOT_ESTABLISHED : states[model.status] ?? model.selectionMessage);
     const copyStrengths = group => group.strengthHighlights.map(item =>
       '<li><span class="strength-check" aria-hidden="true">✓</span><div>' + h('h3',item.title) + para(item.evidence) + '</div></li>').join('');
     const note = item => '<div class="outcome-note">' + para(item.kind === 'unusual'
@@ -131,7 +134,9 @@
     const unresolved = model.unresolved.map(item => {
       const name = item.name ?? pair('An outcome assessment','一項球路評估');
       const suffix = item.status === 'INSUFFICIENT_DATA' ? pair('needs more usable readings', '需要更多可用讀值')
-        : pair('has unresolved materiality', '的表現影響程度尚未確定');
+        : item.status === 'PERFORMANCE_IMPACT_NOT_ESTABLISHED'
+          ? pair('needs evidence of performance impact', '仍需證據確認對表現的影響')
+          : pair('has unresolved materiality', '的表現影響程度尚未確定');
       return pair((item.club ? item.club + ' · ' : '') + name.en + ' — ' + suffix.en + '.',
         (item.club ? item.club + ' · ' : '') + name.zh + suffix.zh + '。');
     });
@@ -153,10 +158,16 @@
 
     function summary(group, priorities) {
       const strength = group.strengthHighlights[0];
-      const focus = priorities.find(item => item.club === group.club);
+      const clubPriorities = priorities.filter(item => item.club === group.club);
+      const [focus] = clubPriorities;
       const parts = [];
       if (strength) parts.push(strength.evidence);
-      if (focus) {
+      if (clubPriorities.length === 2 && clubPriorities.every(item => item.rankStatus === 'UNORDERED')) {
+        const [first, second] = clubPriorities;
+        parts.push(pair('Two priorities are supported. Their relative order is undetermined.',
+          '這兩項改善重點都有證據支持，先後順序仍未確定。'));
+        parts.push(pair(first.title.en + ' · ' + second.title.en, first.title.zh + ' · ' + second.title.zh));
+      } else if (focus) {
         parts.push(group.charts.landing.accuracy.eligible && group.charts.landing.accuracy.verdict === 'fail'
           ? group.landing : focus.summary);
         const action = focus.title.en.toLowerCase();

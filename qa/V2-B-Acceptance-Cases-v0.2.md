@@ -43,7 +43,7 @@ These tests isolate approved decision logic. Supply existing assessment outputs,
 | B18 | Comparable impact and materiality, explicit stronger intention relevance for B | B before A | Step 3 |
 | B19 | Comparable impact, materiality and intention; explicitly comparable normalized severity-frequency evidence | Larger excess precedes smaller | Q05, Step 3 |
 | B20 | Comparable impact and other ranking criteria equal; one consistency issue, one pattern issue | Consistency precedes Pattern | D04, Step 3 |
-| B21 | Impact comparison unavailable; otherwise eligible cross-domain issues | Preserve eligible candidates, report unresolved ranking; no fixed weight or invented priority order | Q03 |
+| B21 | Impact comparison unavailable for two independently qualified cross-domain issues. Also exercise more than two qualified issues and a materially eligible issue without impact evidence. | Select the two qualified issues without ordinal ranks, equal-standing claims or a choice. When too many qualified issues compete for open slots, preserve unresolved selection. Exclude an issue without established impact from slot allocation. | Q03, D07 |
 | B22 | Normal Shot; repeatable intended/non-imposed curve, accurate landing, no established efficiency issue | No mismatch solely because the shot is not straight | D03 |
 | B23 | Normal Shot; apex differs from reference, distance/accuracy stable and no established inefficiency | Do not infer inefficiency or force priority solely from height difference | D03 |
 | B24 | Explicit player intention mismatch, with existing valid assessment establishing materiality | Recognize the mismatch as an eligible performance problem, rank by approved hierarchy | D05 |

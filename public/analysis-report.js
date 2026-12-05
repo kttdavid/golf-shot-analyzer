@@ -271,7 +271,10 @@
     // The summary still describes only engine-selected results, even when ties exist.
     const playerClubs = selected.length === decision.priorities.length ? display.clubs
       : window.Phase3AReport.buildReport({ ...assessed, priorities: views.slice(0, decision.priorities.length) }, hand).clubs;
-    const cards = display.cards.slice(0, decision.priorities.length).map((card, index) => ({ ...card, rank: decision.priorities[index].rank }));
+    const cards = display.cards.slice(0, decision.priorities.length).map((card, index) => {
+      const { rank, rankStatus } = decision.priorities[index];
+      return { ...card, rank, rankStatus };
+    });
     const reverse = new Map(decision.measurements.map(shot => [shot.shotId, shot]));
     const clubViews = playerClubs.map(group => {
       const assessedClub = assessed.clubs.find(item => item.club === group.club);
@@ -306,7 +309,8 @@
         ...(linkedOfflineCheck ? ['CONSISTENCY_PROBLEM'] : [])])];
       return {
         technicalTypes,
-        id: priority.id, club: priority.club, rank: priority.rank, memberIds: priority.memberIds, shotIds: priority.shotIds,
+        id: priority.id, club: priority.club, rank: priority.rank, rankStatus: priority.rankStatus,
+        memberIds: priority.memberIds, shotIds: priority.shotIds,
         level: priority.materiality.level, formalTypes: priority.formalTypes, title: card.title, summary: card.evidence,
         constituentProblems: [...new Map(members.flatMap(member => (member.findings ?? [])
           .filter(finding => finding.kind).map(finding => [finding.id, finding]))).values()],

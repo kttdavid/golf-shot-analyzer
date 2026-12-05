@@ -102,8 +102,14 @@
     return { order: 0, criterion: 'APPROVED_CRITERIA_TIED' };
   }
 
-  function select(items, limit, comparePair, singleReady = () => true) {
+  function select(items, limit, comparePair) {
     const comparisons = items.flatMap((a, index) => items.slice(index + 1).map(b => ({ a: a.id, b: b.id, ...comparePair(a, b) })));
+    // Both qualified problems fit. An undetermined order is distinct from
+    // a tied tier and does not leave a selection slot open.
+    if (items.length === 2 && limit === 2 && comparisons[0].order === null) {
+      return { tiers: [], unordered: items, comparisons, unresolved: null, tiedCandidates: [],
+        remainingSelectionSlots: 0, remainingIds: [] };
+    }
     const lookup = new Map();
     for (const result of comparisons) {
       lookup.set(JSON.stringify([result.a, result.b]), result.order);
@@ -124,10 +130,6 @@
       if (top.length > limit) {
         unresolved = 'TIE_AT_SELECTION_BOUNDARY';
         tiedCandidates = top;
-        break;
-      }
-      if (items.length === 1 && !singleReady(top[0])) {
-        unresolved = 'PERFORMANCE_IMPACT_NOT_ESTABLISHED';
         break;
       }
       tiers.push(top);
@@ -212,20 +214,28 @@
     }
     const detections = problems.map(problem => detect(problem, intention)).sort(byId);
     const combined = consolidate(detections.filter(item => ['ELIGIBLE', 'MONITORING', 'UNRESOLVED_MATERIALITY'].includes(item.status)), alignments);
-    const candidates = combined.candidates.filter(item => item.status === 'ELIGIBLE');
+    const material = combined.candidates.filter(item => item.status === 'ELIGIBLE');
+    const qualified = material.filter(item => item.impactEstablished);
+    const pendingImpact = material.filter(item => !item.impactEstablished)
+      .map(item => ({ ...item, status: 'PERFORMANCE_IMPACT_NOT_ESTABLISHED' }));
     const ranking = combined.unresolved.length
-      ? { tiers: [], comparisons: [], unresolved: 'UNRESOLVED_CONSOLIDATION', remainingIds: candidates.map(item => item.id),
+      ? { tiers: [], comparisons: [], unresolved: 'UNRESOLVED_CONSOLIDATION', remainingIds: qualified.map(item => item.id),
         tiedCandidates: [], remainingSelectionSlots: 2 }
-      : select(candidates, 2, (a, b) => compare(a, b, comparisons), item => item.impactEstablished);
+      : select(qualified, 2, (a, b) => compare(a, b, comparisons));
+    if (!qualified.length && pendingImpact.length && !ranking.unresolved) {
+      ranking.unresolved = 'PERFORMANCE_IMPACT_NOT_ESTABLISHED';
+    }
     let rank = 1;
     const priorities = ranking.tiers.flatMap(tier => {
       const selected = tier.map(priority => ({ ...priority, rank: tier.length === 1 ? rank : null }));
       rank += tier.length;
       return selected;
     });
+    priorities.push(...(ranking.unordered ?? []).map(priority => ({ ...priority, rank: null, rankStatus: 'UNORDERED' })));
     const tieOptions = ranking.tiedCandidates.map(priority => ({ ...priority, rank: null }));
     const monitoring = detections.filter(item => item.status === 'MONITORING');
     const unresolvedAssessments = [...detections.filter(item => item.status === 'UNRESOLVED_MATERIALITY'),
+      ...pendingImpact,
       ...assessmentCoverage.filter(item => item.status === 'INSUFFICIENT_DATA')];
     const status = ranking.unresolved || unresolvedAssessments.some(item => item.materiality?.status !== 'INSUFFICIENT_COVERAGE'
       && item.status !== 'INSUFFICIENT_DATA') ? 'UNRESOLVED'
