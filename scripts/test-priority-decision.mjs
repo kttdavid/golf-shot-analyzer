@@ -102,22 +102,64 @@ test("B16–B20 compare impact, materiality, intention, excess, then consistency
   ]) {
     const result = decide({ problems, comparisons: [fact] });
     out(result, ids);
+    assert.deepEqual(Array.from(result.priorities, item => item.rank), [1, 2]);
     assert.equal(result.ranking.comparisons[0].criterion, criterion);
   }
 });
 
-test("B21 and B48 withhold ranking for missing impact and selection-slot ties", () => {
+test("B21 and B48 distinguish two unordered selections, equal standing and capacity ties", () => {
   const unknown = decide({ problems: [a, b] });
   assert.equal(unknown.candidates.length, 2);
-  assert.equal(unknown.ranking.unresolved, "UNRESOLVED_COMPARISON");
-  out(unknown, []);
+  out(unknown, ["A", "B"]);
+  assert.equal(unknown.ranking.unresolved, null);
+  assert.equal(unknown.ranking.comparisons[0].order, null);
+  assert.equal(unknown.ranking.tiers.length, 0);
+  assert.equal(unknown.ranking.remainingSelectionSlots, 0);
+  assert.equal(unknown.tieOptions.length, 0);
+  assert.ok(unknown.priorities.every(item => item.rank === null && item.rankStatus === "UNORDERED"));
+  assert.deepEqual(decide({ problems: [b, a] }), unknown);
   const c = problem("C");
   const tied = (a, b) => compare(a, b, 0, { intention: 0, excessComparable: true });
   const facts = [tied("A", "B"), tied("A", "C"), tied("B", "C")];
-  assert.equal(decide({ problems: [a, b, c], comparisons: facts }).ranking.unresolved, "TIE_AT_SELECTION_BOUNDARY");
+  const beyondCapacity = decide({ problems: [a, b, c], comparisons: facts });
+  assert.equal(beyondCapacity.ranking.unresolved, "TIE_AT_SELECTION_BOUNDARY");
+  assert.equal(beyondCapacity.tieOptions.length, 3);
+  out(beyondCapacity, []);
+  const incomparable = decide({ problems: [a, b, c] });
+  assert.equal(incomparable.ranking.unresolved, "UNRESOLVED_COMPARISON");
+  assert.equal(incomparable.tieOptions.length, 0);
+  out(incomparable, []);
+  const conflict = decide({ problems: [a, b, c],
+    comparisons: [compare("A", "B", 1), compare("B", "C", 1), compare("A", "C", -1)] });
+  assert.equal(conflict.ranking.unresolved, "CONFLICTING_COMPARISONS");
+  assert.equal(conflict.tieOptions.length, 0);
+  out(conflict, []);
+  const partial = decide({ problems: [a, b, c], comparisons: [compare("A", "B", 1), compare("A", "C", 1)] });
+  out(partial, ["A"]);
+  assert.equal(partial.ranking.unresolved, "UNRESOLVED_COMPARISON");
+  assert.equal(partial.remainingSelectionSlots, 1);
   const fits = decide({ problems: [a, b], comparisons: facts });
   out(fits, ["A", "B"]);
-  assert.ok(fits.priorities.every(item => item.rank === null));
+  assert.ok(fits.priorities.every(item => item.rank === null && item.rankStatus !== "UNORDERED"));
+  assert.equal(fits.ranking.comparisons[0].order, 0);
+});
+
+test("L2/L3 materiality without established performance impact cannot fill a slot", () => {
+  const unsupported = problem("C", major, { impactEstablished: false });
+  const weak = decide({ problems: [unsupported] });
+  out(weak, []);
+  assert.equal(weak.ranking.unresolved, "PERFORMANCE_IMPACT_NOT_ESTABLISHED");
+  assert.equal(weak.unresolvedAssessments[0].materiality.level, "L3");
+  const one = decide({ problems: [unsupported, a], comparisons: [compare("C", "A", 1)] });
+  out(one, ["A"]);
+  assert.equal(one.priorities[0].rank, 1);
+  assert.equal(one.ranking.remainingSelectionSlots, 1);
+  assert.equal(one.unresolvedAssessments[0].status, "PERFORMANCE_IMPACT_NOT_ESTABLISHED");
+  const two = decide({ problems: [unsupported, a, b] });
+  out(two, ["A", "B"]);
+  assert.ok(two.priorities.every(item => item.rankStatus === "UNORDERED"));
+  assert.equal(two.ranking.comparisons.length, 1);
+  assert.equal(two.unresolvedAssessments[0].id, "C");
 });
 
 test("B22–B25 recognize explicit goals and protect Normal Shot from shape, height and technical false positives", () => {
@@ -275,8 +317,10 @@ test("B44 derives reference ratios and the same-scope yard-excess comparator fro
   assert.ok(result.priorities.every(item => item.impactProxy.unit === "yd"));
 
   const differentCoverage = fromCsv(csv(auditShots.map((row, i) => ({ ...row, offline: i ? row.offline : "" }))), {});
-  out(differentCoverage, []);
-  assert.equal(differentCoverage.ranking.unresolved, "UNRESOLVED_COMPARISON");
+  assert.equal(differentCoverage.priorities.length, 2);
+  assert.ok(differentCoverage.priorities.every(item => item.rank === null && item.rankStatus === "UNORDERED"));
+  assert.equal(differentCoverage.ranking.comparisons[0].order, null);
+  assert.notEqual(differentCoverage.ranking.comparisons[0].source, "YARD_EXCESS_PROXY");
   const boundary = fromCsv(csv(auditShots.map(row => ({ ...row, carry: 64.073, offline: 3.20365 }))), {});
   assert.ok(boundary.detections.find(row => row.domain === "landingAccuracy").materiality.ratios.every(row => row.ratio === 1));
   assert.equal(boundary.detections.find(row => row.domain === "landingAccuracy").materiality.level, "L0");

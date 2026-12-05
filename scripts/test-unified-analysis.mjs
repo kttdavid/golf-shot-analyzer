@@ -885,11 +885,41 @@ test("Driver Flight Efficiency counts valid references including within-band sho
   assert.equal(standalone.priorities[0].level, "L2");
 });
 
-test("new Driver materiality preserves unresolved cross-domain comparisons when impact is incomparable", () => {
+test("Driver Carry Consistency and Energy Transfer are both selected when they fit without an order", () => {
   const rows = driverContact(false).rows.map((row, i) => ({ ...row, carry: i === 9 ? 215 : row.carry }));
-  const report = browser({ level: "low" }).analyze(toCsv(rows));
-  assert.equal(report.audit.decision.detections.find(item => item.id === "Driver:energyTransfer").status, "ELIGIBLE");
-  assert.equal(report.audit.decision.detections.find(item => item.id === "Driver:carry").status, "ELIGIBLE");
-  assert.equal(report.rankingIssue, "UNRESOLVED_COMPARISON");
-  assert.deepEqual(report.priorities, []);
+  const { context, document, analyze } = browser({ level: "mid" });
+  const report = analyze(toCsv(rows));
+  const ids = ["Driver:carry", "Driver:energyTransfer"];
+  assert.deepEqual(report.priorities.map(item => item.id), ids);
+  assert.ok(report.priorities.every(item => item.rank === null && item.rankStatus === "UNORDERED"));
+  assert.equal(report.audit.decision.ranking.comparisons[0].order, null);
+  assert.equal(report.rankingIssue, null);
+  assert.equal(report.remainingSelectionSlots, 0);
+  assert.deepEqual(report.tieOptions, []);
+  for (const priority of report.priorities) {
+    const original = report.audit.decision.detections.find(item => item.id === priority.id);
+    assert.equal(original.status, "ELIGIBLE");
+    assert.equal(original.impactEstablished, true);
+    assert.deepEqual(priority.constituentProblems, original.findings);
+    assert.ok(priority.constituentProblems.every(item => item.shotIds.length && item.evidence && item.assessment));
+  }
+  vm.runInContext("drawAnalysis(window.GolfAnalysis.analyzeCsv(csv))", context);
+  for (const section of ["weak", "bridge", "recap"]) {
+    const markup = document.getElementById(section).innerHTML;
+    assert.deepEqual([...markup.matchAll(/data-priority-id="([^"]+)"/g)].map(match => match[1]), ids);
+    assert.match(markup, /Selected priority · order undetermined/);
+    assert.match(markup, /先後順序未定/);
+    assert.doesNotMatch(markup, /Equal-standing|Priority 0[12]/);
+  }
+  assert.equal(document.getElementById("tie-choices").hidden, true);
+  const summary = document.getElementById("sum").innerHTML;
+  assert.match(summary, /Two priorities are supported/);
+  for (const item of report.priorities) assert.ok(summary.includes(item.title.en));
+
+  // The lower handicap's tighter Apex range makes this the same session
+  // with three qualified problems. Their selection remains undecided.
+  const competing = browser({ level: "low" }).analyze(toCsv(rows));
+  assert.equal(competing.audit.decision.candidates.filter(item => item.status === "ELIGIBLE" && item.impactEstablished).length, 3);
+  assert.equal(competing.rankingIssue, "UNRESOLVED_COMPARISON");
+  assert.deepEqual(competing.priorities, []);
 });

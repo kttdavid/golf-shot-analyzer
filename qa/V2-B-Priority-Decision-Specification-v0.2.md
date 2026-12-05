@@ -15,7 +15,7 @@
 | D04 | Performance Impact comes first. When impact is comparable, favor Consistency over Pattern under the approved ranking hierarchy. |
 | D05 | Consider Performance Impact, Severity, Frequency and Player Intention. No fixed weighted aggregate score. |
 | D06 | Use physics-based forward and reverse inference. Missing measurements or insufficient causal evidence do not suppress an otherwise valid performance priority. Retain physically plausible Possible Factors; never invent measurements or assert unsupported causes. |
-| D07 | Return zero, one or two Performance Priorities. Never force two. |
+| D07 | Select up to two qualified Performance Priorities. When the qualified set fits, select every qualified problem even if their order is undetermined. |
 
 ## 2. Approved five-step decision process
 
@@ -88,7 +88,15 @@ Approved numeric adapters:
 - Landing Accuracy uses `abs(offline) / (0.05 × shot carry)` for each valid same-shot pair. Preserve signed direction separately. Offline Consistency around mean offline remains a separate official assessment.
 - Preserve Goal Match and Pattern for categorical or asymmetric outcomes. Show existing quantitative deviation evidence and performance consequence separately. A categorical mismatch does not automatically create L2/L3. Where an approved quantitative mapping is unavailable, the materiality result remains unresolved.
 
-### Step 3 — Priority Ranking
+### Step 3 — Priority Selection and Ranking
+
+Apply selection to distinct objectives after consolidation. A problem qualifies only with L2 or L3 materiality and established performance impact. Material findings that lack impact evidence remain available for review and do not consume a slot.
+
+- Select none when zero qualify, the sole problem when one qualifies, and both when two qualify.
+- Apply the existing ranking criteria to a selected pair. When they establish an order, retain that order. When the criteria establish a genuine tie, keep equal standing. When they do not establish an order, return both with `rank: null` and `rankStatus: "UNORDERED"`. Keep the comparison order unknown and do not represent the pair as a tied tier or expose a player choice.
+- When more than two qualify, use the existing V2-B comparison and selection-boundary rules. An unresolved comparison or conflict that prevents choosing among competing objectives remains unresolved. A genuine tie that crosses the boundary still offers a choice for the remaining slots.
+
+This changes the previous behavior for a pair such as Driver Carry Consistency versus Energy Transfer. When both qualify, they now fill both slots even though their performance impacts have no approved cross-domain comparison. Their original assessments, evidence and constituent IDs remain available.
 
 Q03 selected C: Context-Based Performance Impact. Neither a fixed metric priority list nor sorting purely by normalized excess is approved.
 
@@ -116,7 +124,7 @@ Merge by shared improvement objective, not by proof of common causation. Merge w
 
 Do not merge merely because two metrics fail together, occur on the same shots, or share a generic Possible Factor. Keep separate when improvement objectives conflict or alignment is unresolved. Evidence of causal isolation is not required to merge duplicate outcomes. Physics compatibility should consider direction, plausible physical pathway, magnitude when known, and competing factors. Missing technical data alone is not grounds to discard an outcome.
 
-Retain constituent problem IDs, affected shot IDs, original assessments and the reason for consolidation. Do not double-count the same underlying outcome/shot merely because it has multiple descriptions. Perform ranking on the resulting distinct improvement objectives before enforcing the final zero-to-two limit; the initial ranking must not prematurely discard candidates that might remain after consolidation. Use the highest available constituent Materiality Level. Preserve each constituent level, including unknown levels, and each source assessment. Preserve distinct affected shot IDs. Do not sum impact or normalized excess. Keep an individual proxy traceable to its source. When several constituent proxies disagree, the standalone group leaves the common impact comparison unresolved.
+Retain constituent problem IDs, affected shot IDs, original assessments and the reason for consolidation. Do not double-count the same underlying outcome/shot merely because it has multiple descriptions. Apply selection and ranking to the distinct improvement objectives after consolidation. Use the highest available constituent Materiality Level. Preserve each constituent level, including unknown levels, and each source assessment. Preserve distinct affected shot IDs. Do not sum impact or normalized excess. Keep an individual proxy traceable to its source. When several constituent proxies disagree, the standalone group leaves the common impact comparison unresolved.
 
 ### Step 5 — Physics-Based Focus
 
